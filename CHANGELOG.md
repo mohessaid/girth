@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-18
+
+### Security
+- **`serde_json` 1.0.157 and `serde` 1.0.230,** for three advisories published after 0.31.0. One is a stack overflow when parsing deeply nested JSON from untrusted input; Girth parses transcripts and other harnesses' logs. The update also replaces `serde` versions that were yanked.
+
 ## [0.31.0] - 2026-12-18
 
 ### Added
