@@ -780,4 +780,203 @@ mod tests {
             "{empty}"
         );
     }
+
+    #[test]
+    fn days_print_as_month_and_day_in_utc() {
+        let at = |s: &str| crate::import::codex::unix_seconds(s).unwrap();
+        for (iso, want) in [
+            ("1970-01-01T00:00:00Z", "01-01"),
+            ("2026-12-17T23:59:59Z", "12-17"),
+            ("2026-01-31T12:00:00Z", "01-31"),
+            ("2026-02-28T00:00:00Z", "02-28"),
+            ("2028-02-29T00:00:00Z", "02-29"),
+            ("2026-03-01T00:00:00Z", "03-01"),
+            ("2026-10-09T08:00:00Z", "10-09"),
+            ("2000-12-31T00:00:00Z", "12-31"),
+            // The last day of a 400-year cycle.
+            ("2000-02-29T00:00:00Z", "02-29"),
+            ("2100-03-01T00:00:00Z", "03-01"),
+        ] {
+            assert_eq!(day(at(iso)), want, "{iso}");
+        }
+    }
+
+    #[test]
+    fn sessions_to_backfill_are_claude_code_turns_without_a_version() {
+        let mut codex = turn("c", None, 1, 0);
+        codex.harness = Some("codex".into());
+        let records = vec![
+            rec(1, turn("a", None, 1, 0)),
+            rec(2, turn("b", Some("2.1.346"), 1, 0)),
+            rec(3, codex),
+            rec(4, {
+                let mut t = turn("x", None, 1, 0);
+                t.session = None;
+                t
+            }),
+        ];
+        let want: BTreeSet<String> = ["a".to_string()].into();
+        assert_eq!(unversioned_sessions(&records), want);
+    }
+
+    #[test]
+    fn totals_count_turns_requests_and_side_queries_but_not_the_main_loop_twice() {
+        assert_eq!(Totals::default().per_commit(), None);
+        let side = |source: &str, micros: u64| Record {
+            v: 1,
+            ts: 5,
+            event: Event::Side(crate::ledger::Side {
+                project: "/p".into(),
+                session: Some("s".into()),
+                source: source.into(),
+                model: "claude-opus-5-5".into(),
+                requests: 1,
+                input: 1,
+                output: 1,
+                cache_read: 1,
+                cache_write: 1,
+                cost_micros: Some(micros),
+            }),
+        };
+        let records = vec![
+            rec(1, turn("s", Some("2.1.346"), 2_000_000, 1)),
+            rec(2, turn("s", Some("2.1.346"), 3_000_000, 1)),
+            side("compact", 500_000),
+            side("repl_main_thread:outputStyle:Concise", 9_000_000),
+        ];
+        let changes: Changes = [("s".to_string(), vec![(0, "2.1.346".to_string())])].into();
+        let r = report(&records, &changes, None);
+        let t = &r.rows[0].totals;
+        assert_eq!((t.turns, t.commits, t.requests), (2, 2, 20));
+        assert!((t.cost - 5.5).abs() < 1e-9, "{}", t.cost);
+    }
+
+    #[test]
+    fn the_swing_is_two_sigma_of_the_log_change_between_weeks() {
+        // $3, $4, $3, $4: log changes +a, -a, +a with a = ln(4/3).
+        let r = report(
+            &weeks(4, |w| if w % 2 == 0 { 3.0 } else { 4.0 }, "2.1.341"),
+            &Changes::new(),
+            None,
+        );
+        let a = (4.0f64 / 3.0).ln();
+        let mean = a / 3.0;
+        let var = (2.0 * (a - mean).powi(2) + (-a - mean).powi(2)) / 2.0;
+        let want = (2.0 * var.sqrt()).exp() - 1.0;
+        let s = r.swing.unwrap();
+        assert_eq!(s.weeks, 4);
+        assert!((s.fraction - want).abs() < 1e-9, "{} vs {want}", s.fraction);
+        // Commits on two days of one week add up to one week of 20.
+        let mut split = Vec::new();
+        for w in 0..4 {
+            for d in [0, 5] {
+                split.push(rec(
+                    w * WEEK + d * DAY + 1,
+                    turn("s", Some("2.1.341"), 30_000_000, 10),
+                ));
+            }
+        }
+        assert_eq!(
+            report(&split, &Changes::new(), None).swing.unwrap().weeks,
+            4
+        );
+        // A week under 20 commits, or with no cost, is not a week of the swing.
+        let mut thin = weeks(4, |_| 3.0, "2.1.341");
+        thin.push(rec(
+            4 * WEEK + DAY,
+            turn("s", Some("2.1.341"), 50_000_000, 19),
+        ));
+        thin.push(rec(5 * WEEK + DAY, turn("s", Some("2.1.341"), 0, 30)));
+        assert_eq!(report(&thin, &Changes::new(), None).swing.unwrap().weeks, 4);
+    }
+
+    #[test]
+    fn the_before_span_starts_exactly_its_days_before_the_first_newer_turn() {
+        let start = 20 * WEEK;
+        let mut records = vec![
+            // After: 2.1.346 over 3 days and a bit, so 4 days after and 7 before.
+            rec(start, turn("n", Some("2.1.346"), 40_000_000, 10)),
+            rec(
+                start + 3 * DAY + 1,
+                turn("n", Some("2.1.346"), 40_000_000, 10),
+            ),
+            // Before: one at the very start of the span counts, one a second earlier doesn't.
+            rec(start - 7 * DAY, turn("o", Some("2.1.341"), 20_000_000, 20)),
+            rec(
+                start - 7 * DAY - 1,
+                turn("o", Some("2.1.341"), 99_000_000, 20),
+            ),
+            // An older session still on 2.1.341 after the update counts as before only
+            // inside the before span, never after it.
+            rec(start + DAY, turn("o", Some("2.1.341"), 99_000_000, 20)),
+            rec(start, turn("o", Some("2.1.341"), 99_000_000, 20)),
+        ];
+        records.extend(weeks(6, |_| 3.0, "2.1.300"));
+        let c = report(&records, &Changes::new(), Some("2.1.346"))
+            .comparison
+            .unwrap();
+        assert_eq!((c.days_after, c.days_before), (4, 7));
+        assert_eq!((c.after.commits, c.before.commits), (20, 20));
+        assert!((c.ratio.unwrap() - 4.0).abs() < 1e-9, "{:?}", c.ratio);
+        // A long after span looks back at most 14 days.
+        let long = vec![
+            rec(start, turn("n", Some("2.1.346"), 1, 1)),
+            rec(start + 30 * DAY, turn("n", Some("2.1.346"), 1, 1)),
+        ];
+        let c = report(&long, &Changes::new(), Some("2.1.346"))
+            .comparison
+            .unwrap();
+        assert_eq!((c.days_after, c.days_before), (30, MAX_BEFORE_DAYS));
+    }
+
+    #[test]
+    fn every_verdict_has_its_line() {
+        let base = |verdict| Report {
+            rows: vec![Row {
+                versions: "2.1.346".into(),
+                first: 0,
+                last: DAY,
+                totals: Totals {
+                    cost: 10.0,
+                    commits: 4,
+                    requests: 40,
+                    cache_write: 8_000,
+                    turns: 2,
+                },
+            }],
+            comparison: None,
+            swing: Some(Swing {
+                weeks: 6,
+                fraction: 0.46,
+            }),
+            verdict: Some(verdict),
+            unversioned: 0,
+        };
+        let line = |v| render(&base(v));
+        assert!(
+            line(Verdict::CostsMore)
+                .contains("±46% (2σ, 6 weeks): this costs more than a normal week explains")
+        );
+        assert!(line(Verdict::CostsLess).contains("this costs less than a normal week explains"));
+        assert!(line(Verdict::CantTell).contains("can't tell this apart from a normal week"));
+        assert!(line(Verdict::NotEnoughWeeks).contains("fewer than 4 weeks with 20+ commits"));
+        assert!(line(Verdict::NotEnoughCommits).contains("each side needs 20 commits"));
+        let out = line(Verdict::CantTell);
+        assert!(out.contains("01-01 → 01-02"), "{out}");
+        assert!(
+            out.contains("$2.50/commit   10 req/commit   2K writes/commit"),
+            "{out}"
+        );
+        assert!(!out.contains("without a version"), "{out}");
+        let mut none = base(Verdict::CantTell);
+        none.verdict = None;
+        none.rows[0].totals.commits = 0;
+        none.unversioned = 1;
+        let out = render(&none);
+        assert!(
+            out.contains("no commits") && out.contains("1 turns without a version"),
+            "{out}"
+        );
+        assert!(!out.contains("swing"), "{out}");
+    }
 }

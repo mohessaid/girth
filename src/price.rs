@@ -94,7 +94,7 @@ pub fn rates_at(model: &str, ts: u64) -> Option<Rates> {
 
 /// The table's rates for an id with no bracketed suffix.
 fn listed(id: &str) -> Option<Rates> {
-    const TABLE: [(&str, Rates); 27] = [
+    const TABLE: [(&str, Rates); 32] = [
         (
             "claude-opus-5-5",
             Rates {
@@ -176,6 +176,15 @@ fn listed(id: &str) -> Option<Rates> {
         ("gemini-4-carbon", google(2.0, 0.10, 10.0)),
         ("gemini-4-argon", google(2.0, 0.10, 10.0)),
         ("gemini-4-hydrogen", google(1.50, 0.075, 7.50)),
+        // Gemini 4 Neon (aistudio.google.com/docs/pricing, read 2026-12-17).
+        ("gemini-4-neon", google(3.0, 0.15, 15.0)),
+        // OpenAI's standard tier with 30-minute cache writes (read 2026-12-17). Prompts
+        // over 272K tokens bill every token at the long rates, which aren't here yet.
+        ("gpt-6.3-astra", openai(8.0, 0.40, 10.0, 40.0)),
+        ("gpt-6.2-astra", openai(8.0, 0.40, 10.0, 40.0)),
+        ("gpt-6.2-sol", openai(2.0, 0.10, 2.5, 10.0)),
+        // MiniMax pay-as-you-go (read 2026-12-17): no cache-write price, so a write is input.
+        ("MiniMax-M4", openai(0.80, 0.05, 0.80, 3.10)),
         ("gpt-6-astra", openai(10.0, 1.0, 12.5, 50.0)),
         ("gpt-6.1-sol", openai(2.0, 0.10, 2.5, 10.0)),
         ("gpt-6-sol", openai(2.0, 0.20, 2.5, 10.0)),
@@ -406,6 +415,37 @@ mod tests {
         assert_eq!(rates("gpt-6-sol").unwrap().cache_read, 0.20);
         assert_eq!(rates("gpt-6-luna").unwrap().cache_write, 0.125);
         assert_eq!(rates("gpt-6.1-sol").unwrap().output, 10.0);
+        // Read 2026-12-17 at developers.openai.com/api/docs/pricing (30-minute writes).
+        let rows = [
+            ("gpt-6.3-astra", (8.0, 40.0, 0.40, 10.0)),
+            ("gpt-6.2-astra", (8.0, 40.0, 0.40, 10.0)),
+            ("gpt-6.2-sol", (2.0, 10.0, 0.10, 2.50)),
+        ];
+        for (id, want) in rows {
+            let r = rates(id).unwrap();
+            assert_eq!(
+                (r.input, r.output, r.cache_read, r.cache_write),
+                want,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_4_neon_and_minimax_m4_are_priced() {
+        // Neon: aistudio.google.com/docs/pricing; Google charges no cache writes until
+        // 2027-01-12. MiniMax: platform.minimax.io pay-as-you-go, no cache-write price.
+        // Both read 2026-12-17.
+        let neon = rates("gemini-4-neon").unwrap();
+        assert_eq!(
+            (neon.input, neon.output, neon.cache_read),
+            (3.0, 15.0, 0.15)
+        );
+        let m4 = rates("MiniMax-M4").unwrap();
+        assert_eq!(
+            (m4.input, m4.output, m4.cache_read, m4.cache_write),
+            (0.80, 3.10, 0.05, 0.80)
+        );
     }
 
     #[test]

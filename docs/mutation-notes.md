@@ -106,3 +106,8 @@ The other two are equivalent:
 ## trial (0.25.0)
 - `src/main.rs` `run_trial`: `checks.len() != 1` → `==` timed out under 0.25.0. It skipped the refusal, so the test ran a trial with the default agent: three real `claude -p` runs, about $0.38. Since 0.25.1, the tests set `GIRTH_TRIAL_AGENT=false` and drop `claude` from the PATH, so the mutant fails fast instead.
 - `src/trial.rs` `kill_tree` → `()` times out: the hanging-agent test then waits on a child that is never killed. A timeout counts as caught.
+
+## `src/versions.rs` (2026-12-18): 200 of 203 caught
+
+- **Equivalent:** `report`, `r > 1.0` → `r >= 1.0` in the verdict. A ratio of exactly 1 has `|ln r| = 0`, which the earlier `CantTell` arm always takes, so the `CostsMore` guard never sees 1.0.
+- The other two survivors were killed by tests added the same day: the 400-year-cycle day (2000-02-29) in `day`, and an old-version turn at the exact start of the after span.

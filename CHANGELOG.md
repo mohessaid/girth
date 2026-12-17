@@ -4,7 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-18
+
 ### Added
+- **Prices:** GPT-6.3 Astra, GPT-6.2 Astra and Sol, Gemini 4 Neon and MiniMax M4, read from each vendor's pricing page on 2026-12-17. Two gaps remain:
+  - OpenAI's long-context rates (prompts over 272K tokens bill every token higher) aren't in the table yet.
+  - Google starts charging 1.25× input for Gemini 4 cache writes on 2027-01-12; that change will get a dated row.
 - **`girth versions`: did the update make the same work cost more?** Cost, requests and cache writes per commit, for each Claude Code version.
   - **The comparison:** cost per commit since a version (`--since`, or the newest with 20 commits from it on), against the week or two before it.
   - **The verdict:** it says `costs more` or `costs less` only when the change is bigger than your own week-to-week swing in cost per commit. Otherwise it says it can't tell the change apart from a normal week.
