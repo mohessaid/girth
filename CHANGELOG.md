@@ -4,7 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-17
+
 ### Fixed
+- **Girth no longer compacts a conversation that was just compacted.** Claude Code has its own idle compaction (200,000 tokens, about an hour) that often got there just before Girth's 55-minute timer, and Girth then summarised the summary.
+  - **How often:** 146 of 277 idle compactions on the author's machine since 2026-11-14. They started from 24–59K tokens, not the 150K Girth asks for, and since December they left the conversation *larger*.
+  - **The fix:** any compaction of the main conversation cancels Girth's pending one and its keeper pings. When the timer does fire, Girth first checks that the conversation hasn't shrunk below 80% of the size it planned for.
+  - **The pane** then says `nothing scheduled`.
+- **`girth advise` no longer suggests `CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000`.** That is Claude Code's own default on 1M-context models since 2.1.334.
 - **With an output style set, the main conversation is no longer counted twice.** Claude Code then labels its requests `repl_main_thread:outputStyle:<name>`, which Girth took for side queries on top of the turns that already count them.
   - **How much:** $662 of $14,017 on the author's ledger. 155 of the 169 rows match a recorded turn token for token.
   - **Old ledgers** are read correctly too: those rows are skipped, not deleted.

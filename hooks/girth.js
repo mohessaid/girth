@@ -134,7 +134,9 @@ export function keeper(deps) {
 }
 
 /**
- * Compacts the conversation once, `plan.interval_ms` after the last turn.
+ * Compacts the conversation once, `plan.interval_ms` after the last turn, unless it
+ * shrank below 80% of `context` meanwhile: Claude Code's own idle compaction (200K
+ * tokens, about an hour) got there first, and a summary is not worth summarising.
  * A success is recorded and leaves a note for the next answer; a veto, a
  * refusal (headless sessions) or an error leaves nothing.
  */
@@ -154,6 +156,13 @@ export function compactor(deps) {
       timer = deps.after(plan.interval_ms, async () => {
         if (mine !== generation) return
         timer = null
+        try {
+          const now = await deps.size?.()
+          if (Number.isFinite(now) && now < context * 0.8) return
+        } catch {
+          // No size to read: the compaction hook still catches the common case.
+        }
+        if (mine !== generation) return
         let r
         try {
           r = await deps.compact()
@@ -727,6 +736,7 @@ export function register(on) {
       const cwd = turn.project
       squeeze ??= compactor({
         after: (ms, fn) => $.clock.after(ms, fn),
+        size: async () => (await $.session.usage())?.context?.tokens,
         compact: () => $.session.compact(),
         record: async (c) => {
           pane.compacted = { ...c, at: await $.clock.now() }
@@ -797,7 +807,15 @@ export function register(on) {
   // one, a precompute) is told what to keep. A subagent's own is left alone.
   on('session.compact', async ($, e, next) => {
     // A subagent's own compaction, or one without a transcript to read, goes on as it came.
-    if (e.agentId !== undefined || !Array.isArray(e.messages)) return next(e)
+    if (e.agentId !== undefined) return next(e)
+    if (e.trigger !== 'precompute') {
+      // This one replaces what Girth had planned for the idle conversation: its own
+      // compaction, and pings for a cached prefix that no longer exists.
+      keep?.stop()
+      squeeze?.stop()
+      pane.plan = null
+    }
+    if (!Array.isArray(e.messages)) return next(e)
     let instructions
     try {
       instructions = compactInstructions(e.instructions, e.messages)
@@ -816,7 +834,7 @@ export function register(on) {
 
   on('command.run', { command: 'girth-pane' }, async ($) => {
     await $.ui.open({ id: PANE, title: 'Girth' })
-    return { text: 'girth: pane opened (spend, context, cache and what Girth does next)' }
+    return { text: 'pane opened (spend, context, cache and what Girth does next)' }
   }).catch(async () => ({ text: 'girth: the pane is unavailable here' }))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

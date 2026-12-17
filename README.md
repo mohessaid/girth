@@ -237,6 +237,7 @@ The estimate prices the main conversation's cache writes at the 1-hour rate Clau
   - The first answer after your return says so, for example: `compacted this conversation while you were away (583K → 21K tokens)`.
   - **The saving:** on the author's last 7 days (2026-11-07 to 11-14), it would have saved about $440 net of $1,825 at API prices. That's 77 compactions, about $9 in total (`examples/compact/idle_sim.py` measures yours, locally).
   - Most of the rest ($552 of cache reads) came during continuous work, which no idle lever touches. `girth advise` names the levers for that.
+  - **What Claude Code now does itself:** its own idle compaction, on by default, covers conversations of 200,000 tokens or more after about an hour. Girth adds the 150,000–200,000 range, and steps aside as soon as anything else compacts the conversation. The estimate above doesn't subtract Claude Code's share, so Girth's own saving is smaller.
 - **Why it's on by default:** it only fires after 55 minutes with no turn, so never in the middle of your work, and only on the main conversation.
   - Checked live on Claude Code 2.1.325: a session went from 42K to 16K tokens while idle, and the next answer still knew the earlier exchange.
 - **The trade-off:** compaction keeps a summary, not every detail. The first compaction says how to turn it off.

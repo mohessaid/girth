@@ -689,6 +689,92 @@ test('the compactor compacts once after the interval, records it, and leaves a n
   expect(failing.takeNote()).toEqual({ before: 5, after: 1 })
 })
 
+test('the compactor leaves a conversation that already shrank alone', async () => {
+  const clock = fakeClock()
+  let calls = 0
+  let size: any = 45_000
+  const c = compactor({
+    after: clock.after,
+    size: async () => {
+      if (size instanceof Error) throw size
+      return size
+    },
+    compact: async () => {
+      calls += 1
+      return { tokensBefore: 1, tokensAfter: 1 }
+    },
+    record: async () => {},
+  })
+  const fire = async () => {
+    c.start({ pings: 0, interval_ms: 10, compact: true }, 300_000)
+    await clock.timers[clock.timers.length - 1].fn()
+  }
+  // 45K left of 300K: something compacted it already. Not a second summary.
+  await fire()
+  expect(calls).toBe(0)
+  expect(c.takeNote()).toBe(null)
+  // Just under 80% of it is shrunk; 80% is not.
+  size = 239_999
+  await fire()
+  expect(calls).toBe(0)
+  size = 240_000
+  await fire()
+  expect(calls).toBe(1)
+  // A size that can't be read stops nothing.
+  for (const s of [undefined, NaN, new Error('no usage')]) {
+    size = s
+    await fire()
+  }
+  expect(calls).toBe(4)
+  // Stopped while the size was being read: nothing is compacted.
+  let release: any
+  const slow = compactor({
+    after: clock.after,
+    size: () => new Promise((r) => { release = r }),
+    compact: async () => {
+      calls += 1
+      return { tokensBefore: 1, tokensAfter: 1 }
+    },
+    record: async () => {},
+  })
+  slow.start({ pings: 0, interval_ms: 10, compact: true }, 300_000)
+  const running = clock.timers[clock.timers.length - 1].fn()
+  slow.stop()
+  release(300_000)
+  await running
+  expect(calls).toBe(4)
+})
+
+// Compactions seen when Girth's timer runs out after `between` happened in the conversation.
+async function idle($: any, on: any, between: any[]) {
+  const seen: string[] = []
+  let ring: any
+  on('clock.now', () => ({ value: 0 }))
+  on('clock.after', ($: any, e: any) => (e.ms === 3_300_000 ? new Promise((r) => { ring = () => r({ value: undefined }) }) : { value: undefined }))
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify({ keeper: { pings: 0, interval_ms: 3_300_000, compact: true } }), stderr: '' } }))
+  on('turn.complete', () => ({ text: '' }))
+  on('session.compact', ($: any, e: any) => {
+    seen.push(e.trigger)
+    return { messages: [{ role: 'assistant', text: 'summary', toolUses: [] }] }
+  })
+  await $.turn.complete({ turnId: 't1', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
+  for (const e of between) await $.session.compact({ messages: [{ role: 'user', text: 'hi', toolUses: [] }], ...e })
+  ring()
+  await new Promise((r) => setTimeout(r, 50))
+  return seen
+}
+
+test("a precompute or a subagent's compaction leaves Girth's idle compaction armed", async ($, on) => {
+  const seen = await idle($, on, [{ trigger: 'precompute' }, { trigger: 'auto', agentId: 'sub-1' }])
+  // The last one is Girth's own; the test harness gives it no trigger.
+  expect(seen).toEqual(['precompute', 'auto', undefined])
+})
+
+test("Claude Code's own compaction cancels Girth's: never a summary of a summary", async ($, on) => {
+  expect(await idle($, on, [{ trigger: 'auto' }])).toEqual(['auto'])
+})
+
 test('a compact plan arms the compactor, not the keeper, and only for the main loop', async ($, on) => {
   const armed: number[] = []
   const sent: any[] = []

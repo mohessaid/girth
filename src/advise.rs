@@ -328,7 +328,7 @@ pub fn advise(records: &[Record], now: u64, window_s: u64, on: On) -> Advice {
     let (fix, guard) = if on.compact_idle {
         (
             format!(
-                "Girth compacts large conversations after 55 minutes idle; what's left is continuous work: /compact <what to keep> at a natural break, {clear} when you switch tasks, or CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 so Claude Code compacts sooner (it can then compact mid-task)"
+                "Girth compacts large conversations after 55 minutes idle; what's left is continuous work: /compact <what to keep> at a natural break, or {clear} when you switch tasks"
             ),
             format!(
                 "Girth tells every compaction to keep your task and the rules you stated, word for word; {clear} starts clean for unrelated work"
@@ -1394,7 +1394,8 @@ mod tests {
             context.fix
         );
         assert!(
-            context.fix.contains("CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+            // 400K is Claude Code's own default window since 2.1.334: nothing to set.
+            !context.fix.contains("CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
             "{}",
             context.fix
         );
