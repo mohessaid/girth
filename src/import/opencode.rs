@@ -196,6 +196,7 @@ fn turn(session: &str, agent: bool, dir: &str, requests: &[Value]) -> Turn {
     Turn {
         agent_id: None,
         agent_type: None,
+        harness_version: None,
         project: last["path"]["cwd"].as_str().unwrap_or(dir).to_string(),
         session: Some(session.to_string()),
         model: last["modelID"].as_str().unwrap_or_default().to_string(),

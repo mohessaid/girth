@@ -30,4 +30,5 @@ pub mod taste;
 pub(crate) mod testutil;
 pub mod trial;
 pub mod validate;
+pub mod versions;
 pub mod xray;

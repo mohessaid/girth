@@ -271,6 +271,9 @@ pub struct Turn {
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_type: Option<String>,
+    /// The harness's version when the turn ran (Claude Code's `2.1.352`), from the mod.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_version: Option<String>,
 }
 
 impl Turn {
@@ -428,6 +431,7 @@ mod tests {
         let mut t = Turn {
             agent_id: None,
             agent_type: None,
+            harness_version: None,
             harness: None,
             premium: None,
             cost_micros: None,
@@ -539,6 +543,7 @@ mod tests {
         let turn = Event::Turn(Turn {
             agent_id: None,
             agent_type: None,
+            harness_version: None,
             harness: None,
             premium: None,
             cost_micros: None,
@@ -713,6 +718,7 @@ mod tests {
         Turn {
             agent_id: None,
             agent_type: None,
+            harness_version: None,
             harness: None,
             premium: None,
             cost_micros: None,

@@ -1391,3 +1391,39 @@ test('the plan line goes under the first main answer with the advice', async ($,
   await $.session.start({ cwd: '/work/app' })
   expect((await $.turn.complete(done)).text).toBe('88% used; at the last 10h pace it runs out in 6h 40m')
 })
+
+test("each turn carries Claude Code's version, read once, and none when it can't be read", async ($, on) => {
+  const runs: Run[] = []
+  let asked = 0
+  let answer: any = { value: { version: '2.1.352 (Claude Code)', base: '2.1.352', builtAt: '2026-12-17T00:00:00Z' } }
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.version', () => {
+    asked += 1
+    return answer
+  })
+  on('process.run', ($, e) => {
+    runs.push({ argv: e.argv, stdin: e.init?.stdin })
+    return { value: { exitCode: 0, stdout: '{}', stderr: '' } }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await $.turn.complete({ turnId: 't1', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
+  await $.turn.complete({ turnId: 'a1', agentId: 'ag', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
+  const turns = runs.filter((r) => r.argv[1] === 'meter').map((r) => JSON.parse(r.stdin!))
+  expect(turns.map((t) => t.harness_version)).toEqual(['2.1.352', '2.1.352'])
+  expect(asked).toBe(1)
+})
+
+test('a turn goes to the meter without a version when Claude Code gives none', async ($, on) => {
+  const runs: Run[] = []
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.version', () => ({ deny: 'unavailable' }))
+  on('process.run', ($, e) => {
+    runs.push({ argv: e.argv, stdin: e.init?.stdin })
+    return { value: { exitCode: 0, stdout: '{}', stderr: '' } }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await $.turn.complete({ turnId: 't1', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
+  const turns = runs.filter((r) => r.argv[1] === 'meter').map((r) => JSON.parse(r.stdin!))
+  expect(turns.length).toBe(1)
+  expect(turns[0].harness_version).toBe(undefined)
+})

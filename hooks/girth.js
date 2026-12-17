@@ -451,6 +451,22 @@ function tail(text) {
   return first >= 0xdc00 && first <= 0xdfff ? cut.slice(1) : cut
 }
 
+// Claude Code's release (`2.1.352`), read once: `girth versions` compares cost per commit
+// across releases. Undefined when the API can't say; never fatal.
+let engine = null
+async function engineVersion($) {
+  engine ??= (async () => {
+    try {
+      const v = await $.session.version()
+      const s = v?.base ?? v?.version
+      return typeof s === 'string' && s !== '' ? s : undefined
+    } catch {
+      return undefined
+    }
+  })()
+  return engine
+}
+
 // The session id lets `girth advise` follow a skill and a session's age; never fatal.
 async function sessionId($) {
   try {
@@ -674,6 +690,8 @@ export function register(on) {
       ...(kinds.has(e.agentId) ? { agent_type: kinds.get(e.agentId) } : {}),
       aborted: e.isAborted === true,
     }
+    const version = await engineVersion($)
+    if (version) turn.harness_version = version
     if (lens.size > 0 && e.agentId === undefined) {
       let before = 0
       let after = 0

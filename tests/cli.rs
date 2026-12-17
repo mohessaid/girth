@@ -2199,3 +2199,69 @@ fn plan_record_keeps_readings_and_names_a_window_80_percent_used() {
     // Three valid readings in all; the nameless one and the malformed one are dropped.
     assert_eq!(ledger.matches(r#""kind":"plan""#).count(), 3, "{ledger}");
 }
+
+#[test]
+fn versions_reads_each_turns_version_and_backfills_from_transcripts() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let config = tmp.path().join("claude");
+    std::fs::create_dir_all(home.join("")).unwrap();
+    let projects = config.join("projects").join("-w");
+    std::fs::create_dir_all(&projects).unwrap();
+    // Session "old" ran 2.1.341; its turns carry no version of their own.
+    std::fs::write(
+        projects.join("old.jsonl"),
+        "{\"type\":\"user\",\"timestamp\":\"2026-12-01T10:00:00Z\",\"version\":\"2.1.341\",\"message\":{\"content\":\"secret\"}}\n",
+    )
+    .unwrap();
+    let turn = |ts: u64, session: &str, version: Option<&str>, micros: u64, commits: usize| {
+        let v = version.map_or(String::new(), |v| format!(r#","harness_version":"{v}""#));
+        let outcomes = vec!["\"commit\""; commits].join(",");
+        format!(
+            r#"{{"v":1,"ts":{ts},"kind":"turn","project":"/w","session":"{session}","model":"claude-opus-5-5","input":1,"output":1,"cache_read":1,"cache_write":1000,"agent":false,"aborted":false,"requests":10,"outcomes":[{outcomes}],"cost_micros":{micros}{v}}}"#
+        )
+    };
+    let day = 86_400u64;
+    let start = 1_796_083_200; // 2026-12-01T00:00:00Z
+    let mut lines = vec![
+        turn(start + 3600, "old", None, 30_000_000, 10),
+        turn(start + day, "new", Some("2.1.346"), 40_000_000, 10),
+        turn(start + day + 60, "lost", None, 1_000_000, 0),
+    ];
+    lines.push(String::new());
+    std::fs::write(home.join("ledger.jsonl"), lines.join("\n")).unwrap();
+    let out = home_cmd(&home)
+        .env("CLAUDE_CONFIG_DIR", &config)
+        .arg("versions")
+        .assert()
+        .success();
+    let text = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert!(text.starts_with("girth versions"), "{text}");
+    assert!(
+        text.contains("2.1.341") && text.contains("$3.00/commit"),
+        "{text}"
+    );
+    assert!(
+        text.contains("2.1.346") && text.contains("$4.00/commit"),
+        "{text}"
+    );
+    assert!(text.contains("1 turns without a version"), "{text}");
+    // The backfill is cached: it survives the transcript's expiry, and holds no text.
+    let cache = std::fs::read_to_string(home.join("versions.json")).unwrap();
+    assert!(
+        cache.contains("2.1.341") && !cache.contains("secret"),
+        "{cache}"
+    );
+    std::fs::remove_dir_all(&config).unwrap();
+    let json = home_cmd(&home)
+        .env("CLAUDE_CONFIG_DIR", &config)
+        .args(["versions", "--since", "2.1.346", "--json"])
+        .assert()
+        .success();
+    let v: serde_json::Value = serde_json::from_slice(&json.get_output().stdout).unwrap();
+    assert_eq!(v["rows"][0]["versions"], "2.1.341");
+    assert_eq!(v["rows"][0]["commits"], 10);
+    assert_eq!(v["comparison"]["since"], "2.1.346");
+    assert_eq!(v["verdict"], "not_enough_commits");
+    assert_eq!(v["unversioned"], 1);
+}

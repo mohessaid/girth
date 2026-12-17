@@ -134,6 +134,7 @@ pub fn parse_for(
         let turn = Turn {
             agent_id: None,
             agent_type: None,
+            harness_version: None,
             project: row.project.clone(),
             session: Some(row.session.clone()),
             model: row.model.clone(),

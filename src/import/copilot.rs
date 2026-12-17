@@ -446,6 +446,7 @@ fn turn(model: &str, u: &Usage, cwd: &str, session: &Option<String>) -> Turn {
     Turn {
         agent_id: None,
         agent_type: None,
+        harness_version: None,
         project: cwd.to_string(),
         session: session.clone(),
         model: model_id(model),

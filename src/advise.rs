@@ -149,7 +149,7 @@ pub struct Advice {
 
 /// Dollars for one turn: the harness's own figure when it logged one, else list prices
 /// (subagents write the 5-minute cache); 0 for unknown models.
-fn turn_cost(ts: u64, t: &Turn) -> f64 {
+pub fn turn_cost(ts: u64, t: &Turn) -> f64 {
     if let Some(micros) = t.cost_micros {
         return micros as f64 / 1e6;
     }
@@ -609,6 +609,7 @@ mod tests {
         Turn {
             agent_id: None,
             agent_type: None,
+            harness_version: None,
             harness: None,
             premium: None,
             cost_micros: None,

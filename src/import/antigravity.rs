@@ -267,6 +267,7 @@ pub fn parse(c: &Conversation, cursor: usize, idle: bool) -> (Vec<(u64, Event)>,
         let turn = Turn {
             agent_id: None,
             agent_type: None,
+            harness_version: None,
             project: project.clone(),
             session: None,
             model: last.model.clone(),

@@ -230,6 +230,11 @@ The estimate prices the main conversation's cache writes at the 1-hour rate Clau
 
 **Doctor:** when a turn had to write the cache again, Girth says why under the answer, for example: `girth: the prompt cache had expired (idle 3h 12m); this turn re-wrote 450K tokens (≈ $3.60)`. `girth stats --meter` totals these rewrites and the keeper's pings.
 
+**Versions:** `girth versions` answers "did the update make the same work cost more?" It lists cost, requests and cache writes per commit for each Claude Code version, then compares the newest versions with the week or two before them.
+- **The verdict:** it says `costs more` or `costs less` only when the change is bigger than your own week-to-week swing in cost per commit. Otherwise it says it can't tell the change apart from a normal week.
+- **Why per commit:** after 2.1.346, Bash results got 4× bigger on the author's machine, but each command did more, and cost per commit stayed within the normal weekly swing (`examples/versions/RESULTS.md`).
+- **Where the versions come from:** each turn records its Claude Code version, and older turns take theirs from transcripts while they still exist.
+
 **Idle compaction (on by default since 0.26)** makes the most expensive conversations cheaper to come back to.
 - **The problem:** every request re-reads the whole conversation. On the author's machine, those re-reads were **62% of spend**, and the median request carried 387K tokens.
 - **What Girth does:** when a conversation of at least 150,000 tokens has sat idle for 55 minutes, Girth compacts it (the same as `/compact`) while its cache is still warm. For that conversation, this replaces the keeper's pings.

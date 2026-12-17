@@ -164,6 +164,15 @@ enum Command {
         /// owner/repo or owner/repo/sub/path.
         spec: String,
     },
+    /// What each Claude Code version cost per commit, and whether the latest change stands
+    /// out from your own week-to-week swing
+    Versions {
+        /// Compare from this version on (default: the newest with 20 commits from it on).
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// What is costing you, the lever that fixes it, and why the fix keeps things working
     Advise {
         /// Window: `24h`, `7d`, or seconds (default 7d).
@@ -1397,6 +1406,36 @@ fn main() -> ExitCode {
                 };
                 let _ = writeln!(out, "imported {n} turns from {name}");
             }
+            ExitCode::SUCCESS
+        }
+        Command::Versions { since, json } => {
+            use girth::versions;
+            let home = girth_home(&ctx);
+            let records = ledger::read(&home);
+            let config = ctx
+                .env
+                .get("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(|| ctx.home.as_ref().map(|h| h.join(".claude")));
+            let mut cache = versions::load(&home);
+            if let Some(config) = config {
+                let before = cache.clone();
+                versions::refresh(
+                    &mut cache,
+                    &config,
+                    &versions::unversioned_sessions(&records),
+                );
+                if cache != before {
+                    let _ = versions::save(&home, &cache);
+                }
+            }
+            let report = versions::report(&records, &cache.sessions, since.as_deref());
+            let text = if json {
+                serde_json::to_string_pretty(&report).unwrap_or_default()
+            } else {
+                versions::render(&report)
+            };
+            let _ = writeln!(out, "{text}");
             ExitCode::SUCCESS
         }
         Command::Advise {

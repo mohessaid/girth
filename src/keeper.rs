@@ -294,6 +294,7 @@ mod tests {
         Turn {
             agent_id: None,
             agent_type: None,
+            harness_version: None,
             harness: None,
             premium: None,
             cost_micros: None,

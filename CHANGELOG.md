@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **`girth versions`: did the update make the same work cost more?** Cost, requests and cache writes per commit, for each Claude Code version.
+  - **The comparison:** cost per commit since a version (`--since`, or the newest with 20 commits from it on), against the week or two before it.
+  - **The verdict:** it says `costs more` or `costs less` only when the change is bigger than your own week-to-week swing in cost per commit. Otherwise it says it can't tell the change apart from a normal week.
+  - **Why per commit:** per-call figures mislead. On the author's machine, Bash results grew 4× at 2.1.346 because each command packed more steps, while requests per commit fell from 37 to 25 and cost per commit stayed within normal weekly variation (`examples/versions/RESULTS.md`).
+  - **Where versions come from:**
+    - From now on, each turn records Claude Code's version (`harness_version`, from the mods API).
+    - Older turns take theirs from the session's transcript. The versions are cached in `~/.girth/versions.json`, so they outlive Claude Code's 30-day transcript cleanup.
+    - Only version strings and times are read from transcripts.
+  - **`--json`** prints the rows, the comparison, the swing and the verdict.
+
 ## [0.30.1] - 2026-12-17
 
 ### Fixed
