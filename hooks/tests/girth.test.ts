@@ -964,6 +964,9 @@ test('requests outside turns are totalled per source and model, and flushed afte
     // Turn requests (already in turn.complete) and mod forks (pings) are not side queries.
     apiRequest('repl_main_thread', 9000),
     apiRequest('sdk', 9000),
+    // An output style adds a suffix to the main loop's source (seen from 2026-11-09).
+    apiRequest('repl_main_thread:outputStyle:Concise', 9000),
+    apiRequest('sdk:outputStyle:Concise', 9000),
     apiRequest('agent:builtin:general-purpose', 9000),
     apiRequest('hook_prompt', 9000),
     { to: 'collector' as const, event: 'mcp_server_connection', loggedAt: '2026-11-08T07:00:00.000Z', attributes: {} },
@@ -971,7 +974,7 @@ test('requests outside turns are totalled per source and model, and flushed afte
     await $.telemetry.log(record)
   }
   // Every record goes on to the collector.
-  expect(passed.length).toBe(9)
+  expect(passed.length).toBe(11)
   // A subagent's turn does not flush.
   await $.turn.complete({ turnId: 'a', agentId: 'ag1', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
   expect(runs.filter((r) => r.argv[1] === 'side').length).toBe(0)
@@ -1036,7 +1039,7 @@ test("a main-loop turn carries Claude Code's own price when its requests add up 
   const req = (source: string, i: number, o: number, r: number, w: number, micros: number) =>
     apiRequest(source, micros, { input_tokens: i, output_tokens: o, cache_read_tokens: r, cache_creation_tokens: w })
   await $.telemetry.log(req('repl_main_thread', 1, 3, 8605, 20000, 1500))
-  await $.telemetry.log(req('repl_main_thread', 1, 4, 0, 6631, 700))
+  await $.telemetry.log(req('repl_main_thread:outputStyle:Concise', 1, 4, 0, 6631, 700))
   // A subagent's request is not the main loop's.
   await $.telemetry.log(req('agent:builtin:general-purpose', 1, 1, 1, 1, 99))
   await $.turn.complete({ turnId: 't', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })

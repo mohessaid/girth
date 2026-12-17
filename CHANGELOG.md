@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- **With an output style set, the main conversation is no longer counted twice.** Claude Code then labels its requests `repl_main_thread:outputStyle:<name>`, which Girth took for side queries on top of the turns that already count them.
+  - **How much:** $662 of $14,017 on the author's ledger. 155 of the 169 rows match a recorded turn token for token.
+  - **Old ledgers** are read correctly too: those rows are skipped, not deleted.
+  - **Prices:** these turns carry Claude Code's own price again, instead of Girth's list-price estimate.
+
 ## [0.30.0] - 2026-11-14
 
 ### Added

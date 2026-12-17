@@ -179,7 +179,7 @@ pub fn advise(records: &[Record], now: u64, window_s: u64, on: On) -> Advice {
         .iter()
         .filter(in_window)
         .filter_map(|r| match &r.event {
-            Event::Side(s) => Some((r.ts, s)),
+            Event::Side(s) if !s.is_main_loop() => Some((r.ts, s)),
             _ => None,
         })
         .collect();
@@ -759,6 +759,14 @@ mod tests {
                 cost_micros: Some(micros),
             }),
         }
+    }
+
+    #[test]
+    fn main_loop_requests_recorded_as_side_queries_add_no_spend() {
+        let twice = side(20, "repl_main_thread:outputStyle:Concise", 9_000_000);
+        let real = side(30, "compact", 300_000);
+        let a = advise(&[twice, real], 100, 1000, On::default());
+        assert!((a.spend - 0.3).abs() < 1e-12, "{}", a.spend);
     }
 
     #[test]

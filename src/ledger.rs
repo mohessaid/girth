@@ -170,6 +170,18 @@ pub struct Side {
     pub cost_micros: Option<u64>,
 }
 
+impl Side {
+    /// The main loop's own requests, which its turns already count. Mods up to 0.30.0
+    /// recorded them as side queries whenever an output style was set
+    /// (`repl_main_thread:outputStyle:Concise`).
+    pub fn is_main_loop(&self) -> bool {
+        matches!(
+            self.source.split(':').next(),
+            Some("repl_main_thread" | "sdk")
+        )
+    }
+}
+
 /// One idle compaction. Numbers and a model id only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compact {

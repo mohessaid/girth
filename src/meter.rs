@@ -93,7 +93,9 @@ pub fn summarise(records: &[Record], project: Option<&str>) -> Summary {
     for r in records {
         let t = match &r.event {
             Event::Turn(t) if t.harness.is_none() && project.is_none_or(|p| p == t.project) => t,
-            Event::Side(side) if project.is_none_or(|p| p == side.project) => {
+            Event::Side(side)
+                if !side.is_main_loop() && project.is_none_or(|p| p == side.project) =>
+            {
                 let cost = side_cost(side, r.ts);
                 s.side_requests += side.requests;
                 s.side_cost += cost;
@@ -509,6 +511,26 @@ mod tests {
         );
         // Nothing priced, so no source is the largest.
         assert!(!render(&odd).contains("largest"), "{}", render(&odd));
+    }
+
+    #[test]
+    fn main_loop_requests_recorded_as_side_queries_are_not_counted_twice() {
+        // Mods up to 0.30.0 took the main loop for side work when an output style was set.
+        let s = summarise(
+            &[
+                side(
+                    "/a",
+                    "repl_main_thread:outputStyle:Concise",
+                    "claude-opus-5-5",
+                    Some(9_000_000),
+                ),
+                side("/a", "compact", "claude-opus-5-5", Some(1_000_000)),
+            ],
+            None,
+        );
+        assert_eq!(s.side_requests, 4);
+        assert!((s.side_cost - 1.0).abs() < 1e-12, "{}", s.side_cost);
+        assert_eq!(s.side_top.as_deref(), Some("compact"));
     }
 
     #[test]

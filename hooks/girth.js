@@ -354,7 +354,9 @@ function tally(a) {
   const source = a?.query_source
   const model = a?.model
   if (typeof source !== 'string' || typeof model !== 'string' || model === '') return
-  const loop = source === 'repl_main_thread' || source === 'sdk' ? main : source.startsWith('agent:') ? agents : null
+  // Sources take `:detail` suffixes, such as `repl_main_thread:outputStyle:Concise`.
+  const base = source.split(':', 1)[0]
+  const loop = base === 'repl_main_thread' || base === 'sdk' ? main : source.startsWith('agent:') ? agents : null
   if (loop) {
     loop.requests += 1
     loop.tokens += count(a.input_tokens) + count(a.output_tokens) + count(a.cache_read_tokens) + count(a.cache_creation_tokens)
@@ -362,7 +364,7 @@ function tally(a) {
     else loop.priced = false
     return
   }
-  if (TURN_SOURCES.has(source) || source.startsWith('agent:')) return
+  if (TURN_SOURCES.has(base)) return
   const key = source + '\u0000' + model
   const t = side.get(key) ?? { source, model, requests: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, cost_micros: 0 }
   t.requests += 1
