@@ -9,3 +9,5 @@ skills/girth/bin/
 /fuzz/coverage/
 __pycache__/
 node_modules/
+# Written by claude --plugin-dir for the mod types
+/tsconfig.json
