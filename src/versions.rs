@@ -241,6 +241,27 @@ struct Item<'a> {
     version: Option<&'a str>,
 }
 
+/// The transcript changes, plus the versions that turns recorded themselves: a side
+/// query in a session on the new mod has no transcript read for it.
+fn with_turn_versions(records: &[Record], changes: &Changes) -> Changes {
+    let mut all = changes.clone();
+    for r in records {
+        if let Event::Turn(t) = &r.event
+            && t.harness.is_none()
+            && let (Some(session), Some(v)) = (&t.session, &t.harness_version)
+        {
+            all.entry(session.clone())
+                .or_default()
+                .push((r.ts, v.clone()));
+        }
+    }
+    for list in all.values_mut() {
+        list.sort();
+        list.dedup_by(|later, earlier| later.1 == earlier.1);
+    }
+    all
+}
+
 fn items<'a>(records: &'a [Record], changes: &'a Changes) -> Vec<Item<'a>> {
     let lookup = |session: &Option<String>, ts: u64| {
         session
@@ -295,7 +316,8 @@ fn swing(all: &[Item], until: u64) -> Option<Swing> {
 }
 
 pub fn report(records: &[Record], changes: &Changes, since: Option<&str>) -> Report {
-    let all = items(records, changes);
+    let changes = with_turn_versions(records, changes);
+    let all = items(records, &changes);
     let unversioned = all
         .iter()
         .filter(|i| i.turn.is_some() && i.version.is_none())
@@ -978,5 +1000,32 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("swing"), "{out}");
+    }
+
+    #[test]
+    fn a_side_query_takes_the_version_of_its_sessions_own_turns() {
+        // A session on the new mod: its turns carry a version, so no transcript is read,
+        // and its compaction must still count.
+        let records = vec![
+            rec(10, turn("s", Some("2.1.352"), 1_000_000, 1)),
+            Record {
+                v: 1,
+                ts: 20,
+                event: Event::Side(crate::ledger::Side {
+                    project: "/p".into(),
+                    session: Some("s".into()),
+                    source: "compact".into(),
+                    model: "claude-opus-5-5".into(),
+                    requests: 1,
+                    input: 1,
+                    output: 1,
+                    cache_read: 1,
+                    cache_write: 1,
+                    cost_micros: Some(500_000),
+                }),
+            },
+        ];
+        let r = report(&records, &Changes::new(), None);
+        assert!((r.rows[0].totals.cost - 1.5).abs() < 1e-9, "{:?}", r.rows);
     }
 }

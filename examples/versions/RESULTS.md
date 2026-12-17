@@ -14,7 +14,12 @@ your week-to-week swing in $/commit is ±84% (2σ, 8 weeks): can't tell this apa
 
 - **Cost per commit:** +16% (all Claude Code turns, subagents and side queries). The hand analysis, main-loop Opus turns priced by Claude Code only, gave +20%.
 - **Week-to-week swing:** this author's cost per commit swings ±84% (2σ, 8 weeks), so a 16–20% change is not evidence either way.
-- **Conclusion:** on this machine, the bigger results came with fewer round trips, and cost per commit moved within normal weekly variation.
+- **What changed, in parts:**
+  - Steps per command grew 2.2×, and characters per step 1.8×.
+  - Single-step commands grew too (mean 1,332 → 4,554 characters, but only 194 of them since), so batching explains part of the growth, not all of it.
+- **Cache writes per commit** rose in every version row since 2.1.346: 225K–690K, against 109K–164K the week before (2.1.340's outlier aside). That is the steadiest signal here.
+- **Conclusion:** cost per commit moved within normal weekly variation, but writes per commit rose, so the change is real even though it doesn't stand out in dollars yet.
+- **Limits of the verdict:** it judges $ per commit only. With a ±84% swing it detects only changes of about 1.8× or more. The default `--since` can pick a 1-day span judged against a weekly swing. Next: a multi-day minimum, comparisons within one project, and writes and requests per commit judged against their own swings.
 - **The outlier:** 2.1.340 stands out at $20.42 per commit (259 requests per commit) over only 18 commits, so a single long session could explain it.
 
 **Limits:**

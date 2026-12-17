@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- **`girth versions` counts side queries (compactions, summaries, web searches) in sessions whose turns record their own version.** It looked their version up only in transcripts, which are not read for such sessions, so that spend dropped out of the newer versions' rows.
+- **The docs no longer say batching alone explains the bigger Bash results after 2.1.346.** It was part of the change: single-step results grew too, and cache writes per commit rose in every version since.
+
+### Changed
+- **The skill's cost flow now mentions `girth versions`** for "did an update raise costs?".
+
 ## [0.31.1] - 2026-12-18
 
 ### Security
@@ -18,7 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **`girth versions`: did the update make the same work cost more?** Cost, requests and cache writes per commit, for each Claude Code version.
   - **The comparison:** cost per commit since a version (`--since`, or the newest with 20 commits from it on), against the week or two before it.
   - **The verdict:** it says `costs more` or `costs less` only when the change is bigger than your own week-to-week swing in cost per commit. Otherwise it says it can't tell the change apart from a normal week.
-  - **Why per commit:** per-call figures mislead. On the author's machine, Bash results grew 4× at 2.1.346 because each command packed more steps, while requests per commit fell from 37 to 25 and cost per commit stayed within normal weekly variation (`examples/versions/RESULTS.md`).
+  - **Why per commit:** per-call figures mislead. On the author's machine, Bash results grew 4× at 2.1.346. That was partly batching (2.2× more steps per command) and partly bigger output (single-step results also grew, from 1,332 to 4,554 characters on average). Requests per commit fell from 37 to 25, and cost per commit (+16%) stayed within the normal weekly swing. Cache writes per commit did rise in every version since (225–690K against 109–164K before), and that is the steadier signal (`examples/versions/RESULTS.md`).
   - **Where versions come from:**
     - From now on, each turn records Claude Code's version (`harness_version`, from the mods API).
     - Older turns take theirs from the session's transcript. The versions are cached in `~/.girth/versions.json`, so they outlive Claude Code's 30-day transcript cleanup.

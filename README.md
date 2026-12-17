@@ -232,7 +232,8 @@ The estimate prices the main conversation's cache writes at the 1-hour rate Clau
 
 **Versions:** `girth versions` answers "did the update make the same work cost more?" It lists cost, requests and cache writes per commit for each Claude Code version, then compares the newest versions with the week or two before them.
 - **The verdict:** it says `costs more` or `costs less` only when the change is bigger than your own week-to-week swing in cost per commit. Otherwise it says it can't tell the change apart from a normal week.
-- **Why per commit:** after 2.1.346, Bash results got 4× bigger on the author's machine, but each command did more, and cost per commit stayed within the normal weekly swing (`examples/versions/RESULTS.md`).
+- **Why per commit:** after 2.1.346, Bash results got 4× bigger on the author's machine, partly because each command did more. Cost per commit stayed within the normal weekly swing, though cache writes per commit rose (`examples/versions/RESULTS.md`).
+- **What it can't see yet:** the verdict judges $ per commit only, against a swing that is wide on mixed work (±84% for the author), so it detects only large changes.
 - **Where the versions come from:** each turn records its Claude Code version, and older turns take theirs from transcripts while they still exist.
 
 **Idle compaction (on by default since 0.26)** makes the most expensive conversations cheaper to come back to.
