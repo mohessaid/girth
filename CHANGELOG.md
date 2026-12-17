@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-18
+
 ### Fixed
 - **`girth versions` counts side queries (compactions, summaries, web searches) in sessions whose turns record their own version.** It looked their version up only in transcripts, which are not read for such sessions, so that spend dropped out of the newer versions' rows.
 - **The docs no longer say batching alone explains the bigger Bash results after 2.1.346.** It was part of the change: single-step results grew too, and cache writes per commit rose in every version since.
