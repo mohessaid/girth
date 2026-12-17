@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.31.3] - 2026-12-18
+
+### Fixed
+- **Builds again on Rust 1.85, the declared minimum.** 0.31.2 used `if let` chains, which need a newer Rust. The released binaries were not affected. `make check` now builds on the minimum Rust too.
+
 ## [0.31.2] - 2026-12-18
 
 ### Fixed

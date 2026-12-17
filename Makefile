@@ -3,9 +3,12 @@ EVAL_MODEL ?= claude-sonnet-5-5
 EVAL_RUNS ?= 3
 EVAL_MAX_USD ?= 3
 
-.PHONY: sandbox-ok check fmt lint test cov mutate build dist validate evals demo modtest
+.PHONY: sandbox-ok check fmt lint msrv test cov mutate build dist validate evals demo modtest
 DIST := target/plugin-dist
-check: fmt lint test cov validate modtest
+MSRV := $(shell sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+check: fmt lint msrv test cov validate modtest
+# CI builds on the crate's rust-version too: catch newer syntax (let chains) before a tag.
+msrv: ; cargo +$(MSRV) build -q --locked --all-targets
 fmt: ; cargo fmt --check
 lint: ; cargo clippy --all-targets -- -D warnings
 test: ; cargo test -q

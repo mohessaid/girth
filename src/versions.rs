@@ -246,10 +246,9 @@ struct Item<'a> {
 fn with_turn_versions(records: &[Record], changes: &Changes) -> Changes {
     let mut all = changes.clone();
     for r in records {
-        if let Event::Turn(t) = &r.event
-            && t.harness.is_none()
-            && let (Some(session), Some(v)) = (&t.session, &t.harness_version)
-        {
+        // Nested, not a let chain: the crate's rust-version (1.85) predates them.
+        let Event::Turn(t) = &r.event else { continue };
+        if let (None, Some(session), Some(v)) = (&t.harness, &t.session, &t.harness_version) {
             all.entry(session.clone())
                 .or_default()
                 .push((r.ts, v.clone()));
