@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-18
+
+### Changed
+- **The downloaded binary now goes to the user's cache, `${XDG_CACHE_HOME:-~/.cache}/girth/v<version>/`, not into the skill folder.** A binary inside a skill is code a skill scanner can't read. NVIDIA's SkillSpector 2.13.4 (`scan --no-llm`) rated an installed Girth skill 51/100, "DO NOT INSTALL", once the launcher had downloaded its binary. With this version the same installed skill scores 7/100, "SAFE", the same as the repository's.
+  - A bundled binary in the skill (the eval dist) and binaries downloaded there by earlier versions still run.
+  - Offline, the launcher runs the newest earlier version from the cache, never a newer one.
+  - Without `HOME` or `XDG_CACHE_HOME`, it still downloads into the skill folder.
+  - A skill updated in place keeps a `bin/girth` an earlier version downloaded, and runs it first. Delete that folder (`skills/girth/bin`) to move to the cache. Claude Code plugin updates install each version in a new folder, so they need nothing.
+  - Nothing prunes old versions from the cache yet; each is about 3 MB.
+
+### Fixed
+- **Hardening for idle compaction, so it never summarises a summary.** 0.30.1 already stops it after Claude Code's own compaction. Two gaps remained:
+  - If the conversation's size can't be read when the timer fires, it now does nothing. Before, it compacted anyway.
+  - A compaction that lands before a turn's end is reported no longer re-arms it with the old size. That turn's end arms nothing, and the pane doesn't show a compaction that isn't coming. The next request measures the conversation again.
+
 ## [0.31.3] - 2026-12-18
 
 ### Fixed

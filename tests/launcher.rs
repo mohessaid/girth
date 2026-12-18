@@ -64,6 +64,19 @@ fn bundled_binary_beats_repo_build() {
 }
 
 #[test]
+fn a_checkouts_release_build_beats_the_cached_download() {
+    // The cache is shared with the installed plugin; a checkout runs its own build.
+    let tmp = TempDir::new().unwrap();
+    let script = install(tmp.path());
+    std::fs::write(tmp.path().join("Cargo.toml"), "").unwrap();
+    fake_bin(&tmp.path().join("target/release/girth"), "repo");
+    let xdg = tmp.path().join("xdg");
+    fake_bin(&cached(&xdg), "cached");
+    let out = run(&script, &[("XDG_CACHE_HOME", xdg.to_str().unwrap())]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "repo --flag\n");
+}
+
+#[test]
 fn repo_release_build_is_used_in_a_checkout() {
     let tmp = TempDir::new().unwrap();
     let script = install(tmp.path());
@@ -170,18 +183,49 @@ fn fake_release(root: &Path, checksum_override: Option<&str>) -> String {
     format!("file://{}", root.display())
 }
 
+/// Where the launcher caches this version's binary under `$XDG_CACHE_HOME`.
+fn cached(xdg: &Path) -> PathBuf {
+    xdg.join(format!("girth/v{}/girth", env!("CARGO_PKG_VERSION")))
+}
+
 #[test]
-fn downloads_verifies_and_caches_the_release_binary() {
+fn downloads_verifies_and_caches_the_release_binary_outside_the_skill() {
+    // A binary inside the skill folder is code a skill scanner can't read: it goes to the
+    // user's cache instead, one folder per version.
     let tmp = TempDir::new().unwrap();
     let script = install(&tmp.path().join("install"));
     let base = fake_release(&tmp.path().join("release"), None);
-    let out = run(&script, &[("GIRTH_DOWNLOAD_BASE", &base)]);
+    let xdg = tmp.path().join("xdg");
+    let xdg_env = ("XDG_CACHE_HOME", xdg.to_str().unwrap());
+    let out = run(&script, &[("GIRTH_DOWNLOAD_BASE", &base), xdg_env]);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "downloaded --flag\n",
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(cached(&xdg).is_file());
+    assert!(!tmp.path().join("install/skills/girth/bin").exists());
+    let again = run(
+        &script,
+        &[
+            ("GIRTH_DOWNLOAD_BASE", "file:///nonexistent-girth-release"),
+            xdg_env,
+        ],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout),
+        "downloaded --flag\n"
+    );
+}
+
+#[test]
+fn without_a_home_the_download_stays_in_the_skill_folder() {
+    let tmp = TempDir::new().unwrap();
+    let script = install(&tmp.path().join("install"));
+    let base = fake_release(&tmp.path().join("release"), None);
+    let out = run(&script, &[("GIRTH_DOWNLOAD_BASE", &base)]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "downloaded --flag\n");
     assert!(tmp.path().join("install/skills/girth/bin/girth").is_file());
     let again = run(
         &script,
@@ -198,10 +242,42 @@ fn checksum_mismatch_refuses_and_leaves_nothing_behind() {
     let tmp = TempDir::new().unwrap();
     let script = install(&tmp.path().join("install"));
     let base = fake_release(&tmp.path().join("release"), Some(&"0".repeat(64)));
-    let out = run(&script, &[("GIRTH_DOWNLOAD_BASE", &base)]);
+    let xdg = tmp.path().join("xdg");
+    let out = run(
+        &script,
+        &[
+            ("GIRTH_DOWNLOAD_BASE", &base),
+            ("XDG_CACHE_HOME", xdg.to_str().unwrap()),
+        ],
+    );
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("checksum mismatch"));
-    assert!(!tmp.path().join("install/skills/girth/bin/girth").exists());
+    let dir = cached(&xdg).parent().unwrap().to_path_buf();
+    let left = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(left, 0, "left in {}", dir.display());
+}
+
+#[test]
+fn offline_it_runs_the_newest_earlier_cached_version_and_never_a_newer_one() {
+    let tmp = TempDir::new().unwrap();
+    let script = install(&tmp.path().join("install"));
+    let xdg = tmp.path().join("xdg");
+    for v in ["0.1.0", "0.2.0", "0.10.0"] {
+        fake_bin(&xdg.join(format!("girth/v{v}/girth")), &format!("v{v}"));
+    }
+    // Not versions, or newer than this launcher: never used.
+    fake_bin(&xdg.join("girth/vlatest/girth"), "latest");
+    fake_bin(&xdg.join("girth/v999.0.0/girth"), "newer");
+    let out = run(
+        &script,
+        &[
+            ("GIRTH_DOWNLOAD_BASE", "file:///nonexistent-girth-release"),
+            ("XDG_CACHE_HOME", xdg.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "v0.10.0 --flag\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("using 0.10.0 for now"));
+    assert!(!cached(&xdg).exists());
 }
 
 #[test]
@@ -310,5 +386,6 @@ fn skills_cli_install_through_a_symlink_downloads_the_binary() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(home.join(".agents/skills/girth/bin/girth").is_file());
+    assert!(cached(&home.join(".cache")).is_file());
+    assert!(!home.join(".agents/skills/girth/bin").exists());
 }

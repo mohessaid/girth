@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "girth"
-version = "0.31.3"
+version = "0.32.0"
 dependencies = [
  "assert_cmd",
  "clap",

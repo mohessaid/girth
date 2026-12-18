@@ -176,7 +176,7 @@ test('session start registers /girth-meter and warms the binary up with a long t
   expect(runs[0].timeoutMs).toBe(60000)
 })
 
-test('no warm-up once the binary is there', async ($, on) => {
+test('no warm-up with a binary bundled in the plugin (the eval dist)', async ($, on) => {
   let runs = 0
   on('command.register', () => ({ value: undefined }))
   on('process.run', () => {
@@ -631,6 +631,7 @@ test('the compactor compacts once after the interval, records it, and leaves a n
   let calls = 0
   const c = compactor({
     after: clock.after,
+    size: async () => 10_000_000,
     compact: async () => {
       calls += 1
       if (answer instanceof Error) throw answer
@@ -681,6 +682,7 @@ test('the compactor compacts once after the interval, records it, and leaves a n
   // A failing record still leaves the note.
   const failing = compactor({
     after: clock.after,
+    size: async () => 9,
     compact: async () => ({ tokensBefore: 5, tokensAfter: 1 }),
     record: async () => { throw new Error('disk full') },
   })
@@ -720,12 +722,12 @@ test('the compactor leaves a conversation that already shrank alone', async () =
   size = 240_000
   await fire()
   expect(calls).toBe(1)
-  // A size that can't be read stops nothing.
+  // A size that can't be read stops it too: a wrong summary costs more than a missed one.
   for (const s of [undefined, NaN, new Error('no usage')]) {
     size = s
     await fire()
   }
-  expect(calls).toBe(4)
+  expect(calls).toBe(1)
   // Stopped while the size was being read: nothing is compacted.
   let release: any
   const slow = compactor({
@@ -742,7 +744,7 @@ test('the compactor leaves a conversation that already shrank alone', async () =
   slow.stop()
   release(300_000)
   await running
-  expect(calls).toBe(4)
+  expect(calls).toBe(1)
 })
 
 // Compactions seen when Girth's timer runs out after `between` happened in the conversation.
@@ -751,6 +753,8 @@ async function idle($: any, on: any, between: any[]) {
   let ring: any
   on('clock.now', () => ({ value: 0 }))
   on('clock.after', ($: any, e: any) => (e.ms === 3_300_000 ? new Promise((r) => { ring = () => r({ value: undefined }) }) : { value: undefined }))
+  // As large as when the timer was armed: only the compaction hook can stop it.
+  on('session.usage', () => ({ value: { context: { tokens: 600_000 } } }))
   on('session.cwd', () => ({ value: '/work/app' }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify({ keeper: { pings: 0, interval_ms: 3_300_000, compact: true } }), stderr: '' } }))
   on('turn.complete', () => ({ text: '' }))
@@ -801,6 +805,60 @@ test('a compact plan arms the compactor, not the keeper, and only for the main l
   await $.turn.complete({ turnId: 's', answer: 'a', durationMs: 1, isAborted: false, agentId: 'sub-1', usage: USAGE })
   expect(armed.length).toBe(1)
 })
+
+test("a compaction before the turn ends leaves that turn's stale size unarmed", async ($, on) => {
+  const armed: number[] = []
+  on('clock.now', () => ({ value: 1_000 }))
+  on('clock.after', ($, e) => {
+    armed.push(e.ms)
+    return { value: {} }
+  })
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify({ keeper: { pings: 0, interval_ms: 3_300_000, compact: true } }), stderr: '' } }))
+  on('turn.complete', () => ({ text: '' }))
+  on('turn.start', ($, e) => e)
+  on('session.compact', () => ({ messages: [{ role: 'assistant', text: 'summary', toolUses: [] }] }))
+  paneHooks(on)
+  on('turn.step', async function* ($, e) {
+    return { turnId: e.turnId, index: 0, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: step('claude-opus-5-5', 2, 500_000, 20_000) }
+  })
+  await drive($, { turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+  // Claude Code compacts after the last request, before the turn's end is reported.
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hi', toolUses: [] }] })
+  await $.turn.complete({ turnId: 't1', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
+  expect(armed).toEqual([])
+  // Nor does the pane promise a compaction that was never armed.
+  expect(await paneSays($)).not.toMatch(/idle compaction in/)
+  // A request after it measures the conversation again, and the next turn arms as usual.
+  await drive($, { turnId: 't2', index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+  await $.turn.complete({ turnId: 't2', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
+  // The pane's own refresh timers aside.
+  expect(armed.filter((ms) => ms !== 60_000)).toEqual([3_300_000])
+  expect(await paneSays($)).toMatch(/idle compaction in/)
+})
+
+// What the pane needs from the engine; registered before the test first calls $.
+function paneHooks(on: any) {
+  on('command.register', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  // Small: this fake clock fires timers at once, and a shrunk conversation is left alone.
+  on('session.usage', () => ({ value: { context: { tokens: 52_000, window: 1_000_000 } } }))
+}
+
+// Every line of text the pane draws in the terminal, joined.
+async function paneSays($: any) {
+  await $.command.run({ command: 'girth-pane', args: '' })
+  const ui = await $.ui.mount({
+    plugin: 'girth',
+    component: 'Pane',
+    requestId: 'girth',
+    props: { title: 'Girth', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+    surface: 'terminal',
+  })
+  const texts = await ui.findAll({ type: 'Text' })
+  await ui.unmount()
+  return texts.map((t: any) => t.text).join('\n')
+}
 
 test('the line the meter returns after a compaction goes under the answer', async ($, on) => {
   on('session.cwd', () => ({ value: '/work/app' }))

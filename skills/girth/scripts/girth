@@ -1,24 +1,33 @@
 #!/bin/sh
 # Run the girth binary. Lookup order:
 #   1. $GIRTH_BIN
-#   2. a bundled or previously downloaded ../bin/girth
+#   2. a bundled (or, from older versions, downloaded) ../bin/girth
 #   3. a repo checkout's target/release/girth
-#   4. girth on PATH
-#   5. download the release binary for this platform (checksum-verified, cached in ../bin)
-#   6. cargo build, in a repo checkout
+#   4. this version's download in the user's cache: ${XDG_CACHE_HOME:-~/.cache}/girth/v<version>
+#   5. girth on PATH
+#   6. download the release binary for this platform (checksum-verified, into 3)
+#   7. offline: the newest earlier cached version, then an earlier plugin version's
+#   8. cargo build, in a repo checkout
 set -eu
-GIRTH_VERSION=0.31.3
+GIRTH_VERSION=0.32.0
 here=$(cd "$(dirname "$0")" && pwd)
 # Taste context names this path, so the model records choices with the same launcher.
 GIRTH_LAUNCHER="$here/$(basename "$0")"
 export GIRTH_LAUNCHER
 repo=$(cd "$here/../../.." && pwd)
 bin_dir="$here/../bin"
+# Downloads go to the user's cache, never into the skill: a skill scanner can't read a
+# binary, so one inside the skill reads as a risk. Without a home, the skill's bin it is.
+if [ -n "${XDG_CACHE_HOME:-}" ]; then cache_root="$XDG_CACHE_HOME/girth"
+elif [ -n "${HOME:-}" ]; then cache_root="$HOME/.cache/girth"
+else cache_root=""; fi
+if [ -n "$cache_root" ]; then dl_dir="$cache_root/v$GIRTH_VERSION"; else dl_dir="$bin_dir"; fi
 base=${GIRTH_DOWNLOAD_BASE:-https://github.com/mohessaid/girth/releases/download}
 
 if [ -n "${GIRTH_BIN:-}" ] && [ -x "$GIRTH_BIN" ]; then exec "$GIRTH_BIN" "$@"; fi
 if [ -x "$bin_dir/girth" ]; then exec "$bin_dir/girth" "$@"; fi
 if [ -f "$repo/Cargo.toml" ] && [ -x "$repo/target/release/girth" ]; then exec "$repo/target/release/girth" "$@"; fi
+if [ -x "$dl_dir/girth" ]; then exec "$dl_dir/girth" "$@"; fi
 if command -v girth >/dev/null 2>&1; then exec girth "$@"; fi
 
 target() {
@@ -43,17 +52,27 @@ sha256() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-# Returns 0 after installing $bin_dir/girth, 1 if no release could be fetched;
+is_version() { case "$1" in *[!0-9.]* | '' | .* | *.) return 1 ;; *.*) return 0 ;; *) return 1 ;; esac; }
+
+# The versions in folder $1 named $2<version> that are earlier than this one, oldest first.
+versions_before() {
+  (cd "$1" 2>/dev/null && for d in "$2"*; do
+    v=${d#"$2"}
+    [ "$v" != "$GIRTH_VERSION" ] && is_version "$v" && echo "$v"
+  done; echo "$GIRTH_VERSION") | sort -t. -k1,1n -k2,2n -k3,3n | sed "/^$GIRTH_VERSION\$/,\$d"
+}
+
+# Returns 0 after installing $dl_dir/girth, 1 if no release could be fetched;
 # exits 1 on a checksum mismatch.
 download() {
   t=$(target) || return 1
   url="$base/v$GIRTH_VERSION"
-  mkdir -p "$bin_dir"
+  mkdir -p "$dl_dir"
   # Traps first: a signal between mktemp and the trap would leave the temp file behind.
   tmp="" sums=""
   trap 'rm -f ${tmp:+"$tmp"} ${sums:+"$sums"}' EXIT
   trap 'exit 130' INT TERM HUP
-  tmp=$(mktemp "$bin_dir/.girth-download.XXXXXX")
+  tmp=$(mktemp "$dl_dir/.girth-download.XXXXXX")
   sums="$tmp.sums"
   echo "girth: downloading v$GIRTH_VERSION for $t (one time)..." >&2
   fetch "$url/girth-$t" "$tmp" 2>/dev/null || return 1
@@ -65,18 +84,28 @@ download() {
     exit 1
   fi
   chmod +x "$tmp"
-  mv "$tmp" "$bin_dir/girth"
+  mv "$tmp" "$dl_dir/girth"
   rm -f "$sums"
   trap - EXIT INT TERM HUP
-  echo "girth: installed v$GIRTH_VERSION ($t) to $bin_dir/girth" >&2
+  echo "girth: installed v$GIRTH_VERSION ($t) to $dl_dir/girth" >&2
 }
 
-if download; then exec "$bin_dir/girth" "$@"; fi
+if download; then exec "$dl_dir/girth" "$@"; fi
 
-# No download (offline, or the release host failing): in Claude Code's plugin cache,
-# <cache>/<version>/, run the newest earlier version's binary for now. It is not
-# copied here, so the next run tries the download again.
-is_version() { case "$1" in *[!0-9.]* | '' | .* | *.) return 1 ;; *.*) return 0 ;; *) return 1 ;; esac; }
+# No download (offline, or the release host failing): the newest earlier version in the
+# user's cache, for now. Never a newer one: it may not know this version's hooks.
+if [ -n "$cache_root" ]; then
+  prev=$(versions_before "$cache_root" v | while read -r v; do
+    [ -x "$cache_root/v$v/girth" ] && echo "$v"
+  done | tail -n 1)
+  if [ -n "$prev" ]; then
+    echo "girth: could not download v$GIRTH_VERSION; using $prev for now." >&2
+    exec "$cache_root/v$prev/girth" "$@"
+  fi
+fi
+
+# Then, in Claude Code's plugin cache, <cache>/<version>/, an earlier version that kept
+# its binary in the skill (before 0.32). It is not copied, so the next run tries again.
 if is_version "$(basename "$repo")"; then
   prev=$(cd "$repo/.." && for d in *; do
     [ "$d" != "$(basename "$repo")" ] && is_version "$d" && [ -x "$d/skills/girth/bin/girth" ] && echo "$d"

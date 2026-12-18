@@ -49,6 +49,8 @@ let expected = 0
 let keep = null
 // Idle compaction, and the subagent settings (read once, on the first spawn).
 let squeeze = null
+// A compaction since the main loop's last request: the size it measured is gone.
+let stale = false
 let agentSettings = null
 // Outcomes: each loop's Bash calls this turn ('' is the main loop), for the
 // binary to classify. Only its labels reach the ledger.
@@ -156,12 +158,16 @@ export function compactor(deps) {
       timer = deps.after(plan.interval_ms, async () => {
         if (mine !== generation) return
         timer = null
+        // Only a conversation still near the size it was armed at: one that shrank was
+        // compacted already, and one whose size can't be read is left alone too. A missed
+        // idle compaction costs one cache rewrite; a summary of a summary costs that and detail.
+        let now
         try {
-          const now = await deps.size?.()
-          if (Number.isFinite(now) && now < context * 0.8) return
+          now = await deps.size()
         } catch {
-          // No size to read: the compaction hook still catches the common case.
+          return
         }
+        if (!Number.isFinite(now) || now < context * 0.8) return
         if (mine !== generation) return
         let r
         try {
@@ -506,7 +512,8 @@ export function register(on) {
       await $.command.register({ name, description })
     }
     // A fresh install downloads the binary once. Do it here, with room to
-    // finish, instead of inside Lens's 5 s budget on the first request.
+    // finish, instead of inside Lens's 5 s budget on the first request. Once it
+    // is in the user's cache this returns at once; a bundled binary skips it.
     if (!(await $.fs.exists($.plugin.root + '/skills/girth/bin/girth'))) {
       try {
         await $.process.run([launcher($), '--version'], { timeoutMs: WARMUP_TIMEOUT_MS })
@@ -640,6 +647,7 @@ export function register(on) {
         last.set(u.model, { at: await $.clock.now(), read, write })
         context = total
         expected = read + write
+        stale = false
       }
     } catch {
       // Observing only: the request's result goes on unchanged.
@@ -737,7 +745,7 @@ export function register(on) {
     } catch {
       return result
     }
-    if (e.agentId === undefined && report.keeper?.pings > 0 && expected > 0) {
+    if (e.agentId === undefined && !stale && report.keeper?.pings > 0 && expected > 0) {
       const cwd = turn.project
       keep ??= keeper({
         after: (ms, fn) => $.clock.after(ms, fn),
@@ -750,7 +758,7 @@ export function register(on) {
       })
       keep.start(report.keeper, expected)
     }
-    if (e.agentId === undefined && report.keeper?.compact === true) {
+    if (e.agentId === undefined && !stale && report.keeper?.compact === true) {
       const cwd = turn.project
       squeeze ??= compactor({
         after: (ms, fn) => $.clock.after(ms, fn),
@@ -770,7 +778,8 @@ export function register(on) {
     if (e.agentId === undefined) {
       try {
         pane.at = await $.clock.now()
-        pane.plan = report.keeper ?? null
+        // The pane shows only what was armed.
+        pane.plan = stale ? null : (report.keeper ?? null)
         $.ui.invalidate('ui.render')
       } catch {
         // The pane is a view; it never costs a turn.
@@ -832,6 +841,8 @@ export function register(on) {
       keep?.stop()
       squeeze?.stop()
       pane.plan = null
+      // Compacted before this turn's end is reported: its end must not arm on the old size.
+      stale = true
     }
     if (!Array.isArray(e.messages)) return next(e)
     let instructions
