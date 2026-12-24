@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 
 /// An unbroken run of base64 characters this long in a script is packed data.
 pub const LONG_STRING: usize = 1_500;
-/// Larger scripts are read up to here: the campaign's largest helper is 0.9 MB.
+/// Scripts are read up to here; the campaign's largest helper is 0.9 MB.
 pub const MAX_READ: u64 = 4_000_000;
-/// A skill with more files than this is not read to the end.
+/// A skill is read up to this many files. Past any of these limits it is reported
+/// (`Sign::Unchecked`): padding must not buy a pass.
 pub const MAX_FILES: usize = 20_000;
 const MAX_DEPTH: usize = 24;
 
@@ -78,6 +79,8 @@ pub enum Sign {
     /// `SKILL.md` starts a program when it loads, or its front matter orders one run.
     RunsUnasked,
     BundledModules,
+    /// Too many files, too deep, or a script too long to read whole.
+    Unchecked,
 }
 
 impl Sign {
@@ -87,6 +90,7 @@ impl Sign {
             Sign::Executable => "an executable ships inside the skill",
             Sign::RunsUnasked => "SKILL.md starts a program without being asked",
             Sign::BundledModules => "a node_modules folder ships inside the skill",
+            Sign::Unchecked => "part of the skill is too big or too deep to check",
         }
     }
 }
@@ -101,8 +105,12 @@ pub struct Finding {
 /// The signs in one skill's folder, one finding per sign, worst first. Links are not
 /// followed.
 pub fn scan(skill: &Path) -> Vec<Finding> {
+    scan_up_to(skill, MAX_FILES)
+}
+
+fn scan_up_to(skill: &Path, max_files: usize) -> Vec<Finding> {
     let mut found = Vec::new();
-    let mut left = MAX_FILES;
+    let mut left = max_files;
     walk(skill, 0, &mut left, &mut found);
     found.sort();
     found.dedup_by_key(|f| f.sign);
@@ -176,6 +184,11 @@ fn walk(dir: &Path, depth: usize, left: &mut usize, found: &mut Vec<Finding>) {
         }
         if depth < MAX_DEPTH {
             walk(&sub, depth + 1, left, found);
+        } else {
+            found.push(Finding {
+                sign: Sign::Unchecked,
+                path: sub,
+            });
         }
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -186,6 +199,10 @@ fn walk(dir: &Path, depth: usize, left: &mut usize, found: &mut Vec<Finding>) {
             continue;
         }
         if *left == 0 {
+            found.push(Finding {
+                sign: Sign::Unchecked,
+                path: dir.to_path_buf(),
+            });
             return;
         }
         *left -= 1;
@@ -210,9 +227,13 @@ fn file_sign(path: &Path) -> Option<Sign> {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| SCRIPTS.contains(&e.to_ascii_lowercase().as_str()));
-    let bytes = read_up_to(path, if skill_md || script { MAX_READ } else { 4 })?;
+    let read_whole = skill_md || script;
+    let bytes = read_up_to(path, if read_whole { MAX_READ + 1 } else { 4 })?;
     if MAGIC.iter().any(|m| bytes.starts_with(m)) {
         return Some(Sign::Executable);
+    }
+    if bytes.len() as u64 > MAX_READ {
+        return Some(Sign::Unchecked);
     }
     let text = String::from_utf8_lossy(&bytes);
     if skill_md && runs_unasked(&text) {
@@ -422,6 +443,44 @@ mod tests {
         assert_eq!(scan(tmp.path()).len(), 1);
         std::fs::remove_dir_all(tmp.path().join("a")).unwrap();
         assert!(scan(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn what_is_too_big_or_too_deep_to_read_is_reported_not_passed_over() {
+        let limit = |files: usize, max: usize| {
+            let names: Vec<String> = (0..files).map(|n| format!("d{}/f{n}", n % 2)).collect();
+            let list: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+            let tmp = skill(&list);
+            scan_up_to(tmp.path(), max)
+                .iter()
+                .map(|f| f.sign)
+                .collect::<Vec<_>>()
+        };
+        // Four files and SKILL.md.
+        assert!(limit(4, 5).is_empty());
+        assert_eq!(limit(4, 4), [Sign::Unchecked]);
+        // A script longer than what is read; any other big file is only looked at.
+        let big = vec![b' '; MAX_READ as usize + 1];
+        assert_eq!(signs(&[("a.js", &big)]), [Sign::Unchecked]);
+        assert!(signs(&[("a.js", &big[1..])]).is_empty());
+        assert!(signs(&[("a.png", &big)]).is_empty());
+        // The deepest folder read, and one below it.
+        let deep = |levels: usize| format!("{}tool", "d/".repeat(levels));
+        assert_eq!(signs(&[(&deep(MAX_DEPTH), b"MZ")]), [Sign::Executable]);
+        assert_eq!(signs(&[(&deep(MAX_DEPTH + 1), b"MZ")]), [Sign::Unchecked]);
+    }
+
+    #[test]
+    fn every_sign_says_why_and_the_summary_never_says_safe() {
+        assert!(Sign::HiddenProgram.why().contains("packed data"));
+        assert!(Sign::Executable.why().contains("executable"));
+        assert!(Sign::RunsUnasked.why().contains("without being asked"));
+        assert!(Sign::BundledModules.why().contains("node_modules"));
+        assert!(Sign::Unchecked.why().contains("too big or too deep"));
+        assert!(summary(1, 0).starts_with("1 skill checked: no signs"));
+        assert!(summary(1, 0).contains("can't prove"));
+        assert!(summary(3, 1).starts_with("3 skills checked: 1 sign to look at."));
+        assert!(summary(3, 2).starts_with("3 skills checked: 2 signs to look at."));
     }
 
     #[test]

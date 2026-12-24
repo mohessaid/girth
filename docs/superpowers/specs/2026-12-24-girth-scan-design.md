@@ -7,7 +7,8 @@
   - a script with an unbroken string of 1,500 or more base64 characters (`data:` URIs aside), or one that both unpacks data and runs a string as code;
   - an executable, known by its first bytes (Windows, Linux, macOS);
   - a `SKILL.md` that starts an interpreter when it loads, or a front-matter key ordering a run;
-  - a `node_modules` folder inside the skill.
+  - a `node_modules` folder inside the skill;
+  - anything past the reading limits (20,000 files, 24 levels, a 4 MB script): padding must not buy a pass (0.34.1).
 - `girth fetch` checks every skill in the clone, not only the path asked for. On any sign it deletes the clone, lists up to five signs, prints no `fetched:` line and exits 1.
 - `girth scan [paths] [--json]` checks installed skills, including copies a same-named skill shadows. Exit 1 on a sign.
 - `remote.md`: rank, installs and badges prove nothing; a refused repository isn't fetched another way.
@@ -24,4 +25,6 @@
 | Left out: `curl … \| sh` | 10, all ordinary install notes or warnings |
 | Left out: "after installing" and the like | 26, no attack among those read |
 
-**Limits.** Known tricks only. A payload split into short strings, downloaded later, or placed outside a skill's folder passes, and a repository can turn bad after the check. Nothing here calls a skill safe. The signs were tested on an inert copy of the described layout, not on the malware.
+**Cost of refusing.** Of the 19 repositories the author had fetched with Girth, one would now be refused: `fayazk/ai-ustadh`, for a `node_modules` folder in one of its 11 skills. `girth scan` also flags Girth's own old `skills/girth/bin/girth` in a skill updated in place from 0.31 or earlier; that folder can be deleted.
+
+**Limits.** Known tricks only. A packed string in a file that isn't a script, loaded without one of the known unpacking calls, passes, and so do scripts in languages the check doesn't read. A payload split into short strings, downloaded later, or placed outside a skill's folder passes, and a repository can turn bad after the check. Nothing here calls a skill safe. The signs were tested on an inert copy of the described layout, not on the malware.

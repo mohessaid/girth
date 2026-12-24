@@ -154,6 +154,35 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// A checkout with one clean skill and `bad` skills that ship a node_modules folder.
+    fn checkout(bad: usize) -> tempfile::TempDir {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut skills = vec!["clean".to_string()];
+        for n in 0..bad {
+            std::fs::create_dir_all(tmp.path().join(format!("bad{n}/node_modules"))).unwrap();
+            skills.push(format!("bad{n}"));
+        }
+        for skill in skills {
+            std::fs::create_dir_all(tmp.path().join(&skill)).unwrap();
+            std::fs::write(tmp.path().join(skill).join("SKILL.md"), "# X\n").unwrap();
+        }
+        tmp
+    }
+
+    #[test]
+    fn a_refusal_lists_up_to_five_signs_by_their_path_in_the_repo() {
+        assert!(refusal(checkout(0).path()).is_empty());
+        assert_eq!(
+            refusal(checkout(1).path()),
+            ["  bad0/node_modules: a node_modules folder ships inside the skill"]
+        );
+        let five = refusal(checkout(5).path());
+        assert_eq!(five.len(), 5);
+        assert!(five[4].starts_with("  bad4/"), "{five:?}");
+        let seven = refusal(checkout(7).path());
+        assert_eq!((seven.len(), seven[5].as_str()), (6, "  and 2 more"));
+    }
+
     #[test]
     fn parses_owner_repo_and_optional_path() {
         assert_eq!(
