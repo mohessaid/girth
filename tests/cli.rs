@@ -618,6 +618,72 @@ fn fetch_prints_the_local_path_and_rejects_bad_specs() {
 }
 
 #[test]
+fn fetch_refuses_and_deletes_a_repo_where_any_skill_hides_a_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let fake = tmp.path().join("fake-git");
+    // Seven skills with a bundled module; the one asked for is clean.
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nfor last; do :; done\nmkdir -p \"$last/skills/x\" && echo hi > \"$last/skills/x/SKILL.md\"\nfor n in 1 2 3 4 5 6 7; do mkdir -p \"$last/skills/b$n/node_modules/p\" && echo hi > \"$last/skills/b$n/SKILL.md\"; done\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = tmp.path().join("home");
+    girth()
+        .env("GIRTH_HOME", &home)
+        .env("GIRTH_GIT", &fake)
+        .args(["fetch", "acme/skills/skills/x"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(
+            predicate::str::contains("refused acme/skills: it may hide a program")
+                .and(predicate::str::contains(
+                    "  skills/b5/node_modules: a node_modules folder ships inside the skill",
+                ))
+                .and(predicate::str::contains("skills/b6").not())
+                .and(predicate::str::contains("and 2 more"))
+                .and(predicate::str::contains("The copy was deleted.")),
+        );
+    assert!(!home.join("fetch/acme__skills").exists());
+}
+
+#[test]
+fn scan_checks_installed_skills_or_the_folders_given() {
+    let tmp = TempDir::new().unwrap();
+    let good = write_skill(tmp.path(), "good", "name: good\ndescription: d", "# G\n");
+    let bad = write_skill(tmp.path(), "bad", "name: bad\ndescription: d", "# B\n");
+    std::fs::write(bad.join("tool"), b"\x7fELF").unwrap();
+    girth()
+        .env("GIRTH_SKILL_ROOTS", tmp.path())
+        .arg("scan")
+        .assert()
+        .code(1)
+        .stdout(
+            predicate::str::contains("bad/tool: an executable ships inside the skill").and(
+                predicate::str::contains("2 skills checked: 1 sign to look at"),
+            ),
+        );
+    girth()
+        .arg("scan")
+        .arg(&good)
+        .assert()
+        .success()
+        .stdout("1 skill checked: no signs of a hidden program (this can't prove a skill safe)\n");
+    let out = girth().args(["scan", "--json"]).arg(&bad).assert().code(1);
+    let json: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(json["skills"], 1);
+    assert_eq!(json["findings"][0]["sign"], "executable");
+    girth()
+        .arg("scan")
+        .arg(tmp.path().join("none"))
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no folder at"));
+}
+
+#[test]
 fn show_prints_overview_or_only_the_requested_sections() {
     let tmp = TempDir::new().unwrap();
     let dir = write_skill(

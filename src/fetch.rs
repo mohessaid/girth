@@ -96,6 +96,19 @@ pub fn fetch(spec: &Spec, home: &Path, git: &str) -> Result<PathBuf, String> {
     if !status.success() {
         return Err(format!("git clone failed for {} ({status})", spec.url()));
     }
+    let refused = refusal(&dest);
+    if !refused.is_empty() {
+        let kept = match std::fs::remove_dir_all(&dest) {
+            Ok(()) => "The copy was deleted.".to_string(),
+            Err(e) => format!("The copy is still at {} ({e}).", dest.display()),
+        };
+        return Err(format!(
+            "refused {}/{}: it may hide a program.\n{}\n{kept} Don't install it; look at the repository yourself if you need it.",
+            spec.owner,
+            spec.repo,
+            refused.join("\n"),
+        ));
+    }
     let target = match &spec.path {
         Some(path) => dest.join(path),
         None => dest,
@@ -110,6 +123,30 @@ pub fn fetch(spec: &Spec, home: &Path, git: &str) -> Result<PathBuf, String> {
             spec.path.as_deref().unwrap_or("the checkout")
         ))
     }
+}
+
+/// How many findings a refusal lists.
+const LISTED: usize = 5;
+
+/// A line per sign of a hidden program in any skill of the checkout, not only in the
+/// path asked for: one bad skill says enough about the repository.
+fn refusal(checkout: &Path) -> Vec<String> {
+    let found: Vec<_> = crate::risk::skills_under(checkout)
+        .iter()
+        .flat_map(|skill| crate::risk::scan(skill))
+        .collect();
+    let mut lines: Vec<String> = found
+        .iter()
+        .take(LISTED)
+        .map(|f| {
+            let path = f.path.strip_prefix(checkout).unwrap_or(&f.path);
+            format!("  {}: {}", path.display(), f.sign.why())
+        })
+        .collect();
+    if found.len() > LISTED {
+        lines.push(format!("  and {} more", found.len() - LISTED));
+    }
+    lines
 }
 
 #[cfg(test)]

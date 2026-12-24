@@ -98,7 +98,14 @@ fn reference_flows_exist_are_small_and_name_their_command() {
         assert!(sharing.contains(promise), "sharing.md lacks '{promise}'");
     }
     let remote = std::fs::read_to_string(skill_dir().join("references/remote.md")).unwrap();
-    for rule in ["npx skills@", "untrusted", "never run", "--roots"] {
+    for rule in [
+        "npx skills@",
+        "untrusted",
+        "never run",
+        "--roots",
+        "refused",
+        "prove nothing",
+    ] {
         assert!(remote.contains(rule), "remote.md lacks '{rule}'");
     }
 }

@@ -1259,6 +1259,7 @@ mod tests {
         assert!(line(Verdict::CantTell).contains("can't tell this apart from a normal week"));
         assert!(line(Verdict::NotEnoughWeeks).contains("fewer than 4 weeks with 20+ commits"));
         assert!(line(Verdict::NotEnoughCommits).contains("each side needs 20 commits"));
+        assert!(line(Verdict::UnpricedModel).contains("no verdict"));
         let out = line(Verdict::CantTell);
         assert!(out.contains("01-01 → 01-02"), "{out}");
         assert!(
@@ -1332,6 +1333,15 @@ mod tests {
             turn("c", Some("2.1.352"), 90_000_000, 30),
         ));
         assert_eq!(since(&records), "2.1.346");
+        // Many days but one commit: still not enough to go by.
+        let mut thin = records.clone();
+        for days in [10, 20] {
+            thin.push(rec(
+                at + days * DAY,
+                turn("d", Some("2.1.355"), 1, (days / 20) as usize),
+            ));
+        }
+        assert_eq!(since(&thin), "2.1.352");
         // None spans three days: the longest there is.
         records.truncate(10);
         assert_eq!(since(&records), "2.1.346");
@@ -1418,6 +1428,94 @@ mod tests {
         // A fifth of it or less is ordinary mixing: exactly 20%, then a little over.
         assert!(!mix(25).contains("changed too"), "{}", mix(25));
         assert!(mix(26).contains("changed too"), "{}", mix(26));
+    }
+
+    #[test]
+    fn totals_give_requests_and_writes_per_commit_and_the_unpriced_share() {
+        let t = Totals {
+            commits: 4,
+            requests: 40,
+            cache_write: 8_000,
+            tokens: 100,
+            unpriced_tokens: 5,
+            ..Totals::default()
+        };
+        assert_eq!(t.requests_per_commit(), Some(10.0));
+        assert_eq!(t.writes_per_commit(), Some(2_000.0));
+        // Exactly 5% is still allowed.
+        assert!(!t.too_much_unpriced());
+        let more = Totals {
+            unpriced_tokens: 6,
+            ..t
+        };
+        assert!(more.too_much_unpriced());
+        let none = Totals::default();
+        assert_eq!(none.requests_per_commit(), None);
+        assert_eq!(none.writes_per_commit(), None);
+        assert!(!none.too_much_unpriced());
+    }
+
+    #[test]
+    fn items_count_every_kind_of_token_and_trust_a_logged_price() {
+        let mut t = turn("s", Some("2.1.354"), 1, 0);
+        (t.input, t.output, t.cache_read, t.cache_write) = (1, 20, 300, 4_000);
+        t.model = "claude-new".into();
+        let side = |cost_micros, model: &str| Record {
+            v: 1,
+            ts: 2,
+            event: Event::Side(crate::ledger::Side {
+                project: "/p".into(),
+                session: Some("s".into()),
+                source: "compact".into(),
+                model: model.into(),
+                requests: 1,
+                input: 5,
+                output: 60,
+                cache_read: 700,
+                cache_write: 8_000,
+                cost_micros,
+            }),
+        };
+        let records = [
+            rec(1, t.clone()),
+            side(Some(1), "claude-new"),
+            side(None, "claude-opus-5-6"),
+            side(None, "claude-new"),
+        ];
+        let changes = Changes::new();
+        let got: Vec<(u64, bool)> = items(&records, &changes)
+            .iter()
+            .map(|i| (i.tokens, i.priced))
+            .collect();
+        assert_eq!(
+            got,
+            [(4_321, true), (8_765, true), (8_765, true), (8_765, false)]
+        );
+        // Without a logged price, a turn needs a listed model.
+        t.cost_micros = None;
+        assert!(!items(&[rec(1, t.clone())], &changes)[0].priced);
+        t.model = "claude-opus-5-6".into();
+        assert!(items(&[rec(1, t)], &changes)[0].priced);
+    }
+
+    #[test]
+    fn a_change_as_big_as_the_swing_is_not_beyond_it() {
+        assert!(!beyond(1.5, 0.5));
+        assert!(beyond(1.51, 0.5));
+        assert!(!beyond(0.67, 0.5));
+        assert!(beyond(0.66, 0.5));
+    }
+
+    #[test]
+    fn effort_known_on_one_side_only_is_no_change() {
+        let mut records = weeks(8, |_| 3.0, "2.1.352");
+        records.push(with(
+            rec(8 * WEEK, turn("n", Some("2.1.354"), 75_000_000, 25)),
+            |t| t.effort = Some("medium".into()),
+        ));
+        let r = report(&records, &Changes::new(), None);
+        assert_eq!(r.comparison.as_ref().unwrap().efforts_after.len(), 1);
+        assert!(!render(&r).contains("changed too"), "{}", render(&r));
     }
 
     #[test]

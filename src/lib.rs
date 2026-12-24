@@ -18,6 +18,7 @@ pub mod outcome;
 pub mod plan;
 pub mod price;
 pub mod record;
+pub mod risk;
 pub mod schema;
 pub mod search;
 pub mod sections;

@@ -164,6 +164,13 @@ enum Command {
         /// owner/repo or owner/repo/sub/path.
         spec: String,
     },
+    /// Look for skills that hide a program, without running anything (exit 1 if one does).
+    Scan {
+        /// Skill folders, or folders holding skills (default: every installed skill).
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// What each Claude Code version cost per commit, and whether the latest change stands
     /// out from your own week-to-week swing
     Versions {
@@ -1068,6 +1075,35 @@ fn main() -> ExitCode {
                 }
             }
         },
+        Command::Scan { paths, json } => {
+            use girth::risk;
+            let missing: Vec<&PathBuf> = paths.iter().filter(|p| !p.is_dir()).collect();
+            if let Some(path) = missing.first() {
+                eprintln!("girth: no folder at {}", path.display());
+                return ExitCode::from(2);
+            }
+            let skills = if paths.is_empty() {
+                risk::installed(&resolve_roots(&[], &ctx, &mut warnings))
+            } else {
+                paths.iter().flat_map(|p| risk::skills_under(p)).collect()
+            };
+            warn(&warnings);
+            let found: Vec<risk::Finding> = skills.iter().flat_map(|s| risk::scan(s)).collect();
+            if json {
+                let payload = serde_json::json!({ "skills": skills.len(), "findings": found });
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    serde_json::to_string_pretty(&payload).expect("findings serialise")
+                );
+            } else {
+                for f in &found {
+                    let _ = writeln!(out, "{}: {}", f.path.display(), f.sign.why());
+                }
+                let _ = writeln!(out, "{}", risk::summary(skills.len(), found.len()));
+            }
+            ExitCode::from(u8::from(!found.is_empty()))
+        }
         Command::Made { domain, choices } => run_made(&domain, &choices, &ctx, &mut out),
         Command::Share { action } => {
             let home = girth_home(&ctx);

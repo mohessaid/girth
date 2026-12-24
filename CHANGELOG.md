@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-24
+
+### Added
+- **`girth fetch` refuses a repository that may hide a program.** In December 2026 a campaign put some 10,000 malicious skills on skills.sh, many of them copies of popular ones ([JFrog](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)). Before anything is read, Girth now checks every skill in the fetched copy, and deletes the copy if one shows any of these:
+  - a script that holds packed data, or unpacks data and runs it;
+  - an executable;
+  - a `node_modules` folder inside the skill;
+  - a `SKILL.md` that starts a program when it loads, or whose front matter orders one run.
+- **`girth scan` runs the same check on your installed skills,** or on the folders you give it. It reads files, runs nothing, and exits 1 when it finds a sign. Finding nothing doesn't prove a skill safe.
+
 ## [0.33.0] - 2026-12-24
 
 ### Added

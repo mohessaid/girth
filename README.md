@@ -169,7 +169,7 @@ You don't need Rust. The first time the skill runs, it downloads (one time, abou
 
 1. During a task, the model (or you: "use girth for …") names a need.
 2. `girth search` ranks the skills already on disk and the project's crafted-skill cache, and `girth show` prints only the sections that matter, so whole files needn't be read. (In practice models still open the big source files in most crafting sessions; see `examples/trigger/RESULTS.md`.)
-3. If nothing local fits, `girth fetch owner/repo` makes a shallow, read-only copy of a public skill repo to search. Fetched content is treated as data and never executed.
+3. If nothing local fits, `girth fetch owner/repo` makes a shallow, read-only copy of a public skill repo to search. Fetched content is treated as data and never executed, and a repo is refused when any of its skills shows signs of a hidden program.
 4. The model distils only that slice into `<output_dir>/girth-<domain>/SKILL.md`: `.claude/skills` under Claude Code, `.agents/skills` under any other harness. Rules are kept verbatim, tone guidance is never compressed, and the body is ≤ 3 KB.
 5. `girth validate` enforces the contract. The next time the domain comes up, the crafted skill is a cache hit.
 6. On a cache hit, `girth drift` re-hashes the exact source sections the skill was distilled from. It reports any that `changed`, went `missing` (renamed or removed), or whose source is `unavailable` (uninstalled), so a cached slice doesn't silently go stale. Reflowed text and emphasis changes don't count.
@@ -297,6 +297,7 @@ target/release/girth taste add launch-video "End on the logo with the URL."
 target/release/girth made launch-video palette=paper-ink music=lo-fi
 target/release/girth taste show launch-video                    # rules + recent choices
 target/release/girth fetch obra/superpowers/skills              # shallow, untrusted, never executed
+target/release/girth scan                                       # do any installed skills hide a program?
 target/release/girth lens --project . < listing.txt             # what Lens would send for a skill listing
 target/release/girth stats --meter --project .                  # token usage and Lens savings
 ```
