@@ -9,7 +9,7 @@
 #   7. offline: the newest earlier cached version, then an earlier plugin version's
 #   8. cargo build, in a repo checkout
 set -eu
-GIRTH_VERSION=0.34.0
+GIRTH_VERSION=0.34.1
 here=$(cd "$(dirname "$0")" && pwd)
 # Taste context names this path, so the model records choices with the same launcher.
 GIRTH_LAUNCHER="$here/$(basename "$0")"
