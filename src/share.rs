@@ -287,7 +287,7 @@ mod tests {
                 rec(Event::Use { skill: skill.clone(), project: project.clone(), session: None, agent: false, harness: None }),
                 rec(Event::Feedback { skill: skill.clone(), project: project.clone(), rating: Rating::Up, note: Some(note.clone()) }),
                 rec(Event::Seen { names: vec![skill.clone(), note.clone()] }),
-                rec(Event::Turn(crate::ledger::Turn { agent_id: None, agent_type: None, harness_version: None,
+                rec(Event::Turn(crate::ledger::Turn { agent_id: None, agent_type: None, harness_version: None, effort: Some(heading.clone()),
                     harness: None,
                     premium: None,
                     cost_micros: None,
@@ -305,8 +305,7 @@ mod tests {
                     read: 888_001, write: 0, expected: 888_002,
                 })),
                 rec(Event::Compact(crate::ledger::Compact {
-                    project: project.clone(), model: heading.clone(), before: 999_001, after: 999_002,
-                })),
+                    project: project.clone(), model: heading.clone(), before: 999_001, after: 999_002, session: Some(heading.clone()) })),
                 rec(Event::Plan(crate::ledger::PlanReading { window: skill.clone(), permille: 555_001, resets_at: Some(555_002) })),
                 rec(Event::Trial(crate::ledger::Trial {
                     project: project.clone(), skill: skill.clone(),

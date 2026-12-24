@@ -135,6 +135,7 @@ pub fn parse_for(
             agent_id: None,
             agent_type: None,
             harness_version: None,
+            effort: None,
             project: row.project.clone(),
             session: Some(row.session.clone()),
             model: row.model.clone(),

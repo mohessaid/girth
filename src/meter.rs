@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::ledger::{Event, Record};
 use crate::outcome::Outcome;
 use crate::price;
+use std::collections::BTreeSet;
 
 /// Bytes per token for the Lens estimate (a conservative English-text ratio).
 pub const BYTES_PER_TOKEN: u64 = 4;
@@ -24,6 +25,8 @@ pub struct Summary {
     pub cost: f64,
     /// Turns whose model has no known rates (left out of `cost`).
     pub unpriced_turns: u64,
+    /// Those turns' models, by name.
+    pub unpriced_models: BTreeSet<String>,
     /// Turns where Lens had trimmed the listing.
     pub lens_turns: u64,
     /// At least this many listing tokens were not sent (every request carries the listing).
@@ -120,6 +123,7 @@ pub fn summarise(records: &[Record], project: Option<&str>) -> Summary {
             (None, Some(r)) => price::cost(r, t.input, t.output, t.cache_read, t.cache_write),
             (None, None) => {
                 s.unpriced_turns += 1;
+                s.unpriced_models.insert(t.model.clone());
                 0.0
             }
         };
@@ -212,7 +216,12 @@ pub fn render(summary: &Summary) -> String {
         summary.cost,
     );
     if summary.unpriced_turns > 0 {
-        text.push_str(&format!(" ({} turns unpriced)", summary.unpriced_turns));
+        let models: Vec<&str> = summary.unpriced_models.iter().map(String::as_str).collect();
+        text.push_str(&format!(
+            " ({} turns unpriced: {})",
+            summary.unpriced_turns,
+            models.join(", ")
+        ));
     }
     if summary.lens_turns > 0 {
         text.push_str(&format!(
@@ -338,6 +347,7 @@ mod tests {
                 agent_id: None,
                 agent_type: None,
                 harness_version: None,
+                effort: None,
                 harness: None,
                 premium: None,
                 cost_micros: None,
@@ -669,6 +679,11 @@ mod tests {
         assert_eq!((all.turns, all.input, all.output), (4, 16, 40));
         assert_eq!((all.cache_read, all.cache_write), (4_000, 400));
         assert_eq!(all.unpriced_turns, 1);
+        assert_eq!(all.unpriced_models.len(), 1);
+        assert!(render(&all).contains(&format!(
+            "(1 turns unpriced: {})",
+            all.unpriced_models.iter().next().unwrap()
+        )));
         assert_eq!(all.lens_turns, 2);
         assert_eq!(all.lens_tokens_saved, 2 * 28_000 / BYTES_PER_TOKEN);
         let opus = price::rates("claude-opus-5-5").unwrap();
@@ -735,7 +750,7 @@ mod tests {
         assert!(text.contains("\nmeter: Lens trimmed the skill listing in 1 turns: ≥ 7,000 tokens not sent (≥ $0.0014 at cache-read rates)"), "{text}");
         let plain = render(&summarise(&[turn("/a", "mystery", 5, None)], None));
         assert!(
-            !plain.contains("Lens") && plain.contains("(1 turns unpriced)"),
+            !plain.contains("Lens") && plain.contains("(1 turns unpriced: mystery)"),
             "{plain}"
         );
     }

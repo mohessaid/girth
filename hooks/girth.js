@@ -35,6 +35,8 @@ const deferred = new Map()
 const delivered = new Set()
 // Requests per turn (every request re-sends the listings), and MCP servers used.
 const requests = new Map()
+// The effort of each turn's last request, by turn id: `medium`, `high`.
+const efforts = new Map()
 const servers = new Set()
 // X-ray: the latest size of each part of a request, and the model.
 const parts = new Map()
@@ -625,6 +627,7 @@ export function register(on) {
 
   on('turn.step', async function* ($, e, next) {
     requests.set(e.turnId, (requests.get(e.turnId) ?? 0) + 1)
+    if (e.effort !== undefined) efforts.set(e.turnId, String(e.effort))
     if (e.agentId !== undefined) return yield* next(e)
     const start = await $.clock.now()
     const result = yield* next(e)
@@ -713,6 +716,9 @@ export function register(on) {
     const sent = requests.get(e.turnId)
     requests.delete(e.turnId)
     if (sent) turn.requests = sent
+    const effort = efforts.get(e.turnId)
+    efforts.delete(e.turnId)
+    if (effort) turn.effort = effort
     if (servers.size > 0) {
       turn.mcp = [...servers].sort()
       servers.clear()
@@ -768,7 +774,7 @@ export function register(on) {
           pane.compacted = { ...c, at: await $.clock.now() }
           $.ui.invalidate('ui.render')
           return $.process.run([launcher($), 'compact', 'record'], {
-            stdin: JSON.stringify({ project: cwd, model: usage.model, ...c }),
+            stdin: JSON.stringify({ project: cwd, session: await sessionId($), model: usage.model, ...c }),
             timeoutMs: TIMEOUT_MS,
           })
         },

@@ -417,6 +417,30 @@ async function drive($: any, e: object) {
   while (s.done !== true) s = await stream.next()
 }
 
+test('a turn records the effort of its last request, and none when none was sent', async ($, on) => {
+  const records: any[] = []
+  on('clock.now', () => ({ value: 1_000 }))
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('process.run', ($, e) => {
+    if (e.argv[1] === 'meter') records.push(JSON.parse(e.init!.stdin!))
+    return { value: { exitCode: 0, stdout: '{}', stderr: '' } }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  on('turn.step', async function* ($, e) {
+    return { turnId: e.turnId, index: e.index, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: step('claude-opus-5-6', 2, 0, 10) }
+  })
+  const request = (turnId: string, index: number, more: object) => ({ turnId, index, model: 'claude-opus-5-6', messageCount: 1, ...more })
+  const done = { answer: 'hi', durationMs: 5, isAborted: false, usage: USAGE }
+  await drive($, request('t1', 0, { effort: 'high' }))
+  await drive($, request('t1', 1, { effort: 'medium' }))
+  await drive($, request('s1', 0, { effort: 'low', agentId: 'sub' }))
+  await drive($, request('t2', 0, {}))
+  await $.turn.complete({ turnId: 's1', agentId: 'sub', ...done })
+  await $.turn.complete({ turnId: 't1', ...done })
+  await $.turn.complete({ turnId: 't2', ...done })
+  expect(records.map((r) => r.effort)).toEqual(['low', 'medium', undefined])
+})
+
 test('turn.step finds cache breaks per model in the main loop, and turn.complete reports them', async ($, on) => {
   const records: any[] = []
   let now = 0
@@ -773,6 +797,24 @@ test("a precompute or a subagent's compaction leaves Girth's idle compaction arm
   const seen = await idle($, on, [{ trigger: 'precompute' }, { trigger: 'auto', agentId: 'sub-1' }])
   // The last one is Girth's own; the test harness gives it no trigger.
   expect(seen).toEqual(['precompute', 'auto', undefined])
+})
+
+test('a recorded idle compaction names its session', async ($, on) => {
+  const recorded: any[] = []
+  on('clock.now', () => ({ value: 1_000 }))
+  on('clock.after', () => ({ value: undefined }))
+  on('session.usage', () => ({ value: { context: { tokens: 600_000 } } }))
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.id', () => ({ value: 'sess-9' }))
+  on('process.run', ($, e) => {
+    if (e.argv[1] === 'compact') recorded.push(JSON.parse(e.init!.stdin!))
+    return { value: { exitCode: 0, stdout: JSON.stringify({ keeper: { pings: 0, interval_ms: 3_300_000, compact: true } }), stderr: '' } }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  on('session.compact', () => ({ messages: [{ role: 'assistant', text: 'summary', toolUses: [] }], tokensBefore: 583_000, tokensAfter: 21_000 }))
+  await $.turn.complete({ turnId: 't1', answer: 'a', durationMs: 1, isAborted: false, usage: USAGE })
+  await new Promise((r) => setTimeout(r, 50))
+  expect(recorded).toEqual([{ project: '/work/app', session: 'sess-9', model: USAGE.model, before: 583_000, after: 21_000 }])
 })
 
 test("Claude Code's own compaction cancels Girth's: never a summary of a summary", async ($, on) => {

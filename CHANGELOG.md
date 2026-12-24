@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-24
+
+### Added
+- **`girth versions` says what else changed with an update.**
+  - It names a change of main model or effort level once more than 20% of the main loop's requests moved. Claude Code 2.1.354 brought Opus 5.6 and Sonnet 5.6 and reset effort to medium, so a comparison across it isn't about the update alone.
+  - It compares the projects that have commits on both sides, each with its own earlier cost per commit. A busy week in an expensive project no longer looks like a dearer update.
+  - Requests and cache writes per commit are each set against their own week-to-week swing.
+- Each turn records its effort level, and each idle compaction its session. The ledger still holds no text from your conversations.
+- Prices for Fable 5, Opus 5, 4.8, 4.7 and 4.5, and Sonnet 5.
+
+### Changed
+- `girth versions` compares at least three days since an update by default, when there are that many. It could pick a single day before.
+- `girth stats --meter` names the models it has no price for.
+
+### Fixed
+- **Opus 5.6 and Sonnet 5.6 have prices.** They came out on 2026-12-21 at the 5.5 prices, and Girth's table lacked them. Turns that Claude Code priced itself were right; the others counted as $0: 77 turns, about $326 at list prices, on the author's ledger. Totals from 2026-12-21 on were too low in `girth stats --meter`, `girth advise` and `girth versions`. The keeper and idle compaction go by conversation size, not price, and were not affected.
+- `girth versions` gives no verdict when more than 5% of a side's tokens ran on models without a known price. Counting them as $0 made a new model look cheap.
+
 ## [0.32.0] - 2026-12-18
 
 ### Changed

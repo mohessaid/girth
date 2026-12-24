@@ -27,4 +27,19 @@ your week-to-week swing in $/commit is ±84% (2σ, 8 weeks): can't tell this apa
 - 2,035 turns from before the transcripts expired (30-day cleanup) carry no version and are left out.
 - From 0.31.0 the mod records the version on every turn, so later comparisons won't depend on transcripts.
 
+**Update, 2026-12-24 (0.33.0):** Opus 5.6 replaced 5.5 as the default in Claude Code 2.1.354.
+
+```
+since 2.1.354 (3 days, 127 commits): $6.03/commit, against $5.24/commit in the 7 days before (262 commits): +15%
+  requests/commit: -13%, within a normal week (±66%)
+  cache writes/commit: +18%, within a normal week (±243%)
+  same 6 projects on both sides: -33% per commit (101 commits)
+  the main model changed too: claude-opus-5-5 (100%) → claude-opus-5-6 (100%), so this isn't the update alone
+your week-to-week swing in $/commit is ±76% (2σ, 9 weeks): can't tell this apart from a normal week
+```
+
+- **The overall figure and the same-projects figure point in opposite directions** (+15% and −33%): the mix of projects changed. Neither is beyond a normal week, so this says nothing yet about whether 5.6 is cheaper for this author.
+- **Cache writes per commit** looked like the steadiest signal last week. Set against its own swing it isn't: ±243%, because one October week wrote 437K per commit and the next 101K. The rise since 2.1.346 (237K and 277K a week, against 122–171K in the four weeks before) is well inside that.
+- **Before the price fix** the same rows read $2.09 per commit for 2.1.354–2.1.355 instead of $4.66, because 5.6 work without Claude Code's own price counted as $0.
+
 **Timing:** the first run read the needed transcripts in about 21 s. Later runs read only files that grew.

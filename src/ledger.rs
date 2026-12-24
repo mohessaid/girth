@@ -190,6 +190,9 @@ pub struct Compact {
     /// The conversation's size in tokens before and after.
     pub before: u64,
     pub after: u64,
+    /// The Claude Code session id, from mods 0.33 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// One keeper ping's usage. Numbers and a model id only.
@@ -274,6 +277,9 @@ pub struct Turn {
     /// The harness's version when the turn ran (Claude Code's `2.1.352`), from the mod.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_version: Option<String>,
+    /// The effort of the turn's last request (`medium`, `high`), from the mod.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 impl Turn {
@@ -432,6 +438,7 @@ mod tests {
             agent_id: None,
             agent_type: None,
             harness_version: None,
+            effort: None,
             harness: None,
             premium: None,
             cost_micros: None,
@@ -544,6 +551,7 @@ mod tests {
             agent_id: None,
             agent_type: None,
             harness_version: None,
+            effort: None,
             harness: None,
             premium: None,
             cost_micros: None,
@@ -590,6 +598,7 @@ mod tests {
             model: "claude-opus-5-5".into(),
             before: 583_000,
             after: 21_000,
+            session: Some("s".into()),
         });
         append(tmp.path(), compact.clone()).unwrap();
         assert_eq!(read(tmp.path())[0].event, compact);
@@ -719,6 +728,7 @@ mod tests {
             agent_id: None,
             agent_type: None,
             harness_version: None,
+            effort: None,
             harness: None,
             premium: None,
             cost_micros: None,

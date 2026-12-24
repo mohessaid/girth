@@ -15,7 +15,7 @@
 //! `gemini-3-pro-preview`, which the page no longer lists, is left unpriced. Cache writes are priced at the 1-hour rate (2× input), the
 //! cache the main conversation writes; this reproduces the cost Claude Code
 //! reports. Claude subagents write the 5-minute cache (1.25× input): see `turn_rates`.
-//! Fast mode (2× on Fable 5.2 and Opus 5.5) is not in the table: turns the mod prices from
+//! Fast mode (2× on Fable 5.2, Opus 5.5 and Opus 5.6) is not in the table: turns the mod prices from
 //! Claude Code's own records carry it; parallel subagents and imported turns don't.
 
 /// US dollars per million tokens.
@@ -94,7 +94,27 @@ pub fn rates_at(model: &str, ts: u64) -> Option<Rates> {
 
 /// The table's rates for an id with no bracketed suffix.
 fn listed(id: &str) -> Option<Rates> {
-    const TABLE: [(&str, Rates); 32] = [
+    const TABLE: [(&str, Rates); 40] = [
+        // Opus 5.6 and Sonnet 5.6 (2026-12-21; platform.claude.com pricing read
+        // 2026-12-24): the prices of 5.5.
+        (
+            "claude-opus-5-6",
+            Rates {
+                input: 4.0,
+                output: 20.0,
+                cache_read: 0.20,
+                cache_write: 8.0,
+            },
+        ),
+        (
+            "claude-sonnet-5-6",
+            Rates {
+                input: 2.0,
+                output: 10.0,
+                cache_read: 0.10,
+                cache_write: 4.0,
+            },
+        ),
         (
             "claude-opus-5-5",
             Rates {
@@ -150,7 +170,13 @@ fn listed(id: &str) -> Option<Rates> {
                 cache_write: 16.0,
             },
         ),
-        // Earlier models GitHub Copilot CLI sessions ran (Copilot logs them as `claude-sonnet-4.6`).
+        // Earlier models still served, and those GitHub Copilot CLI sessions ran (Copilot logs them as `claude-sonnet-4.6`).
+        ("claude-fable-5", anthropic(10.0, 1.0, 50.0)),
+        ("claude-opus-5", anthropic(5.0, 0.50, 25.0)),
+        ("claude-opus-4-8", anthropic(5.0, 0.50, 25.0)),
+        ("claude-opus-4-7", anthropic(5.0, 0.50, 25.0)),
+        ("claude-opus-4-5", anthropic(5.0, 0.50, 25.0)),
+        ("claude-sonnet-5", anthropic(2.0, 0.20, 10.0)),
         ("claude-sonnet-4-6", anthropic(3.0, 0.30, 15.0)),
         ("claude-opus-4-6", anthropic(5.0, 0.50, 25.0)),
         ("claude-haiku-4-5", anthropic(1.0, 0.10, 5.0)),
@@ -557,10 +583,36 @@ mod tests {
             );
             assert_eq!(r.five_minute().cache_write, 10.0, "{id}");
         }
+        // Opus 5.6 and Sonnet 5.6 (2026-12-21) cost what 5.5 did.
+        assert_eq!(rates("claude-opus-5-6[1m]"), rates("claude-opus-5-5"));
+        assert_eq!(rates("claude-sonnet-5-6"), rates("claude-sonnet-5-5"));
+        assert_eq!(
+            rates("claude-opus-5-6").unwrap().five_minute().cache_write,
+            5.0
+        );
+        // Sonnet 5.5's dearer cache hits before 2026-10-08 are its own.
+        assert_eq!(rates_at("claude-sonnet-5-6", 1).unwrap().cache_read, 0.10);
         assert_eq!(rates("gpt-6"), None);
         assert_eq!(rates(""), None);
+        // Earlier models still served (the pricing page, read 2026-12-24).
+        for (id, want) in [
+            ("claude-fable-5", (10.0, 50.0, 1.0, 20.0)),
+            ("claude-opus-5", (5.0, 25.0, 0.50, 10.0)),
+            ("claude-opus-4-8", (5.0, 25.0, 0.50, 10.0)),
+            ("claude-opus-4-7", (5.0, 25.0, 0.50, 10.0)),
+            ("claude-opus-4-5", (5.0, 25.0, 0.50, 10.0)),
+            ("claude-sonnet-5", (2.0, 10.0, 0.20, 4.0)),
+        ] {
+            let r = rates(id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(
+                (r.input, r.output, r.cache_read, r.cache_write),
+                want,
+                "{id}"
+            );
+        }
         // A longer id must not be matched by a shorter one's prefix.
-        assert_eq!(rates("claude-opus-5"), None);
+        assert_eq!(rates("claude-opus-5-7"), None);
+        assert_eq!(rates("claude-opus"), None);
     }
 
     #[test]

@@ -23,6 +23,16 @@ pub const MIN_WEEKS: usize = 4;
 /// at least, like the swing it is judged against.
 pub const MIN_BEFORE_DAYS: u64 = 7;
 pub const MAX_BEFORE_DAYS: u64 = 14;
+/// The default comparison spans at least this many days since the update, when one does:
+/// a single day says little about a week.
+pub const MIN_AFTER_DAYS: u64 = 3;
+/// Work on models without a known price counts as $0, so from this share of a side's
+/// tokens it hides the verdict.
+pub const MAX_UNPRICED: f64 = 0.05;
+/// A model or effort change is named once more than this share of the work moved.
+pub const MIN_MOVED: f64 = 0.20;
+/// A project joins the same-projects ratio from this many commits on each side.
+pub const PROJECT_COMMITS: u64 = 5;
 const DAY: u64 = 86_400;
 const WEEK: u64 = 7 * DAY;
 
@@ -140,9 +150,27 @@ pub struct Totals {
     pub requests: u64,
     pub cache_write: u64,
     pub turns: u64,
+    /// Turns and side queries on models without a known price, counted as $0.
+    pub unpriced: u64,
+    #[serde(skip)]
+    tokens: u64,
+    #[serde(skip)]
+    unpriced_tokens: u64,
 }
 
 impl Totals {
+    fn requests_per_commit(&self) -> Option<f64> {
+        (self.commits > 0).then(|| self.requests as f64 / self.commits as f64)
+    }
+
+    fn writes_per_commit(&self) -> Option<f64> {
+        (self.commits > 0).then(|| self.cache_write as f64 / self.commits as f64)
+    }
+
+    fn too_much_unpriced(&self) -> bool {
+        self.unpriced_tokens as f64 > MAX_UNPRICED * self.tokens as f64
+    }
+
     pub fn per_commit(&self) -> Option<f64> {
         (self.commits > 0).then(|| self.cost / self.commits as f64)
     }
@@ -158,7 +186,33 @@ pub struct Row {
     pub totals: Totals,
 }
 
+/// A model or effort level and its share of the main loop's requests.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Share {
+    pub name: String,
+    pub share: f64,
+}
+
+/// Requests or cache writes per commit, after over before, next to their own weekly swing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Metric {
+    pub ratio: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swing: Option<f64>,
+    /// The change is bigger than that swing.
+    pub stands_out: bool,
+}
+
+/// $ per commit after, over what the same commits cost at each project's own rate before.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SameProjects {
+    pub projects: usize,
+    /// Commits after the update in those projects.
+    pub commits: u64,
+    pub ratio: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Comparison {
     pub since: String,
     pub days_after: u64,
@@ -168,6 +222,20 @@ pub struct Comparison {
     /// After over before, in $ per commit; absent when a side has too few commits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requests: Option<Metric>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writes: Option<Metric>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same_projects: Option<SameProjects>,
+    /// The main loop's models and effort levels, largest share first. Effort is known
+    /// only for turns recorded by mods 0.33 on.
+    pub models_after: Vec<Share>,
+    pub models_before: Vec<Share>,
+    pub efforts_after: Vec<Share>,
+    pub efforts_before: Vec<Share>,
+    /// Models on either side without a known price.
+    pub unpriced_models: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -185,6 +253,8 @@ pub enum Verdict {
     CantTell,
     NotEnoughCommits,
     NotEnoughWeeks,
+    /// Too much of a side ran on models without a known price.
+    UnpricedModel,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -211,9 +281,14 @@ pub fn cmp_versions(a: &str, b: &str) -> std::cmp::Ordering {
     parts(a).cmp(&parts(b)).then_with(|| a.cmp(b))
 }
 
-fn add(t: &mut Totals, cost: f64, turn: Option<&Turn>) {
-    t.cost += cost;
-    if let Some(turn) = turn {
+fn add(t: &mut Totals, i: &Item) {
+    t.cost += i.cost;
+    t.tokens += i.tokens;
+    if !i.priced {
+        t.unpriced += 1;
+        t.unpriced_tokens += i.tokens;
+    }
+    if let Some(turn) = i.turn {
         t.turns += 1;
         t.requests += turn.requests.unwrap_or(0);
         t.cache_write += turn.cache_write;
@@ -228,7 +303,7 @@ fn add(t: &mut Totals, cost: f64, turn: Option<&Turn>) {
 fn sum<'a>(items: impl Iterator<Item = &'a Item<'a>>) -> Totals {
     let mut t = Totals::default();
     for i in items {
-        add(&mut t, i.cost, i.turn);
+        add(&mut t, i);
     }
     t
 }
@@ -237,8 +312,99 @@ fn sum<'a>(items: impl Iterator<Item = &'a Item<'a>>) -> Totals {
 struct Item<'a> {
     ts: u64,
     cost: f64,
+    /// Its model has a known price, or Claude Code gave one.
+    priced: bool,
+    tokens: u64,
+    project: &'a str,
+    model: &'a str,
     turn: Option<&'a Turn>,
     version: Option<&'a str>,
+}
+
+/// Main-loop requests by `name`, as shares, largest first. Empty when fewer than half
+/// of the requests have a name: a handful of turns doesn't speak for a side.
+fn shares<'a>(items: &[&Item<'a>], name: impl Fn(&'a Turn) -> Option<&'a str>) -> Vec<Share> {
+    let mut by: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut all = 0;
+    for t in items.iter().filter_map(|i| i.turn).filter(|t| !t.agent) {
+        let requests = t.requests.unwrap_or(1).max(1);
+        all += requests;
+        if let Some(n) = name(t) {
+            *by.entry(n).or_default() += requests;
+        }
+    }
+    let total: u64 = by.values().sum();
+    if total * 2 < all {
+        return Vec::new();
+    }
+    let mut list: Vec<Share> = by
+        .into_iter()
+        .map(|(n, count)| Share {
+            name: n.to_string(),
+            share: count as f64 / total as f64,
+        })
+        .collect();
+    list.sort_by(|a, b| b.share.total_cmp(&a.share));
+    list
+}
+
+/// The model id without a bracketed suffix: `claude-opus-5-5[1m]` is `claude-opus-5-5`.
+fn model_id(model: &str) -> &str {
+    model.split('[').next().unwrap_or(model)
+}
+
+fn same_projects(after: &[&Item], before: &[&Item]) -> Option<SameProjects> {
+    let by_project = |items: &[&Item]| {
+        let mut by: BTreeMap<String, Totals> = BTreeMap::new();
+        for i in items {
+            add(by.entry(i.project.to_string()).or_default(), i);
+        }
+        by.retain(|_, t| t.commits >= PROJECT_COMMITS);
+        by
+    };
+    let before = by_project(before);
+    let (mut projects, mut commits, mut cost, mut expected) = (0, 0, 0.0, 0.0);
+    for (project, t) in by_project(after) {
+        let Some(rate) = before.get(&project).and_then(Totals::per_commit) else {
+            continue;
+        };
+        projects += 1;
+        commits += t.commits;
+        cost += t.cost;
+        expected += rate * t.commits as f64;
+    }
+    (expected > 0.0).then(|| SameProjects {
+        projects,
+        commits,
+        ratio: cost / expected,
+    })
+}
+
+/// The part of the work that moved between two mixes: 0 for the same mix, 1 for no overlap.
+fn moved(before: &[Share], after: &[Share]) -> f64 {
+    let kept: f64 = before
+        .iter()
+        .filter_map(|b| {
+            let a = after.iter().find(|a| a.name == b.name)?;
+            Some(a.share.min(b.share))
+        })
+        .sum();
+    1.0 - kept
+}
+
+/// `claude-opus-5-5 (60%), claude-opus-5-6 (40%)`: the shares of 5% or more.
+fn mix(shares: &[Share]) -> String {
+    let parts: Vec<String> = shares
+        .iter()
+        .filter(|s| s.share >= 0.05)
+        .map(|s| format!("{} ({:.0}%)", s.name, s.share * 100.0))
+        .collect();
+    parts.join(", ")
+}
+
+/// The change is bigger than the weekly swing `fraction`, in either direction.
+fn beyond(ratio: f64, fraction: f64) -> bool {
+    ratio.ln().abs() > (1.0 + fraction).ln()
 }
 
 /// The transcript changes, plus the versions that turns recorded themselves: a side
@@ -273,6 +439,10 @@ fn items<'a>(records: &'a [Record], changes: &'a Changes) -> Vec<Item<'a>> {
         .filter_map(|r| match &r.event {
             Event::Turn(t) if t.harness.is_none() => Some(Item {
                 ts: r.ts,
+                priced: t.cost_micros.is_some() || crate::price::rates(&t.model).is_some(),
+                tokens: t.input + t.output + t.cache_read + t.cache_write,
+                project: &t.project,
+                model: &t.model,
                 cost: crate::advise::turn_cost(r.ts, t),
                 turn: Some(t),
                 version: t
@@ -282,6 +452,10 @@ fn items<'a>(records: &'a [Record], changes: &'a Changes) -> Vec<Item<'a>> {
             }),
             Event::Side(s) if !s.is_main_loop() => Some(Item {
                 ts: r.ts,
+                priced: s.cost_micros.is_some() || crate::price::rates(&s.model).is_some(),
+                tokens: s.input + s.output + s.cache_read + s.cache_write,
+                project: &s.project,
+                model: &s.model,
                 cost: crate::meter::side_cost(s, r.ts),
                 turn: None,
                 version: lookup(&s.session, r.ts),
@@ -291,16 +465,17 @@ fn items<'a>(records: &'a [Record], changes: &'a Changes) -> Vec<Item<'a>> {
         .collect()
 }
 
-/// 2σ of the log ratio of consecutive weeks' $ per commit, over weeks before `until`.
-fn swing(all: &[Item], until: u64) -> Option<Swing> {
+/// 2σ of the log ratio of consecutive weeks' `metric`, over weeks before `until`.
+fn swing(all: &[Item], until: u64, metric: fn(&Totals) -> Option<f64>) -> Option<Swing> {
     let mut by_week: BTreeMap<u64, Totals> = BTreeMap::new();
     for i in all.iter().filter(|i| i.ts / WEEK < until / WEEK) {
-        add(by_week.entry(i.ts / WEEK).or_default(), i.cost, i.turn);
+        add(by_week.entry(i.ts / WEEK).or_default(), i);
     }
     let per: Vec<f64> = by_week
         .values()
-        .filter(|w| w.commits >= WEEK_COMMITS && w.cost > 0.0)
-        .filter_map(Totals::per_commit)
+        .filter(|w| w.commits >= WEEK_COMMITS)
+        .filter_map(metric)
+        .filter(|v| *v > 0.0)
         .collect();
     if per.len() < MIN_WEEKS {
         return None;
@@ -355,13 +530,24 @@ pub fn report(records: &[Record], changes: &Changes, since: Option<&str>) -> Rep
         });
     }
 
-    // The version to compare from: asked for, else the newest with enough commits after.
+    // The version to compare from: asked for, else the newest with enough commits over
+    // enough days since, else the longest span there is.
     let since = since.map(str::to_string).or_else(|| {
-        let mut after = 0;
-        versions.iter().enumerate().rev().find_map(|(n, v)| {
+        let (mut after, mut start, mut end) = (0, u64::MAX, 0);
+        let mut widest = None;
+        for v in versions.iter().skip(1).rev() {
+            for i in known.iter().filter(|i| i.version == Some(v)) {
+                (start, end) = (start.min(i.ts), end.max(i.ts));
+            }
             after += sum(known.iter().copied().filter(|i| i.version == Some(v))).commits;
-            (after >= SIDE_COMMITS && n > 0).then(|| v.to_string())
-        })
+            if after >= SIDE_COMMITS {
+                widest = Some(v.to_string());
+                if end - start >= MIN_AFTER_DAYS * DAY {
+                    break;
+                }
+            }
+        }
+        widest
     });
     let mut report = Report {
         rows,
@@ -371,7 +557,7 @@ pub fn report(records: &[Record], changes: &Changes, since: Option<&str>) -> Rep
         unversioned,
     };
     let Some(since) = since else {
-        report.swing = swing(&all, u64::MAX);
+        report.swing = swing(&all, u64::MAX, Totals::per_commit);
         return report;
     };
     let newer = |i: &&Item| cmp_versions(i.version.unwrap_or(""), &since).is_ge();
@@ -381,32 +567,65 @@ pub fn report(records: &[Record], changes: &Changes, since: Option<&str>) -> Rep
     let days_after = (end - start).div_ceil(DAY).max(1);
     let days_before = days_after.clamp(MIN_BEFORE_DAYS, MAX_BEFORE_DAYS);
     let from = start.saturating_sub(days_before * DAY);
-    let before = sum(known
+    let before: Vec<&Item> = known
         .iter()
         .copied()
-        .filter(|i| !newer(i) && i.ts >= from && i.ts < start));
-    let after = sum(after.into_iter());
-    let enough = after.commits >= SIDE_COMMITS && before.commits >= SIDE_COMMITS;
-    let ratio = enough
-        .then(|| Some(after.per_commit()? / before.per_commit()?))
-        .flatten()
-        .filter(|r| r.is_finite());
-    report.swing = swing(&all, start);
-    report.verdict = Some(match (ratio, &report.swing) {
-        (None, _) => Verdict::NotEnoughCommits,
-        (Some(_), None) => Verdict::NotEnoughWeeks,
-        (Some(r), Some(s)) if r.ln().abs() <= (1.0 + s.fraction).ln() => Verdict::CantTell,
-        (Some(r), Some(_)) if r > 1.0 => Verdict::CostsMore,
-        _ => Verdict::CostsLess,
-    });
-    report.comparison = Some(Comparison {
+        .filter(|i| !newer(i) && i.ts >= from && i.ts < start)
+        .collect();
+    fn model(t: &Turn) -> Option<&str> {
+        Some(model_id(&t.model))
+    }
+    let mut comparison = Comparison {
         since,
         days_after,
         days_before,
-        after,
-        before,
-        ratio,
+        same_projects: same_projects(&after, &before),
+        models_after: shares(&after, model),
+        models_before: shares(&before, model),
+        efforts_after: shares(&after, |t| t.effort.as_deref()),
+        efforts_before: shares(&before, |t| t.effort.as_deref()),
+        unpriced_models: after
+            .iter()
+            .chain(&before)
+            .filter(|i| !i.priced)
+            .map(|i| model_id(i.model).to_string())
+            .collect(),
+        after: sum(after.into_iter()),
+        before: sum(before.into_iter()),
+        ..Comparison::default()
+    };
+    let (after, before) = (&comparison.after, &comparison.before);
+    let enough = after.commits >= SIDE_COMMITS && before.commits >= SIDE_COMMITS;
+    let ratio = |metric: fn(&Totals) -> Option<f64>| {
+        enough
+            .then(|| Some(metric(after)? / metric(before)?))
+            .flatten()
+            .filter(|r| r.is_finite())
+    };
+    let metric = |per: fn(&Totals) -> Option<f64>| {
+        ratio(per).filter(|r| *r > 0.0).map(|ratio| {
+            let swing = swing(&all, start, per).map(|s| s.fraction);
+            Metric {
+                ratio,
+                swing,
+                stands_out: swing.is_some_and(|s| beyond(ratio, s)),
+            }
+        })
+    };
+    let cost = ratio(Totals::per_commit);
+    let requests = metric(Totals::requests_per_commit);
+    let writes = metric(Totals::writes_per_commit);
+    report.swing = swing(&all, start, Totals::per_commit);
+    report.verdict = Some(match (cost, &report.swing) {
+        (None, _) => Verdict::NotEnoughCommits,
+        _ if after.too_much_unpriced() || before.too_much_unpriced() => Verdict::UnpricedModel,
+        (Some(_), None) => Verdict::NotEnoughWeeks,
+        (Some(r), Some(s)) if !beyond(r, s.fraction) => Verdict::CantTell,
+        (Some(r), Some(_)) if r > 1.0 => Verdict::CostsMore,
+        _ => Verdict::CostsLess,
     });
+    (comparison.ratio, comparison.requests, comparison.writes) = (cost, requests, writes);
+    report.comparison = Some(comparison);
     report
 }
 
@@ -476,6 +695,59 @@ pub fn render(r: &Report) -> String {
             c.days_before,
             c.before.commits
         ));
+        for (name, m) in [
+            ("requests/commit", &c.requests),
+            ("cache writes/commit", &c.writes),
+        ] {
+            let Some(Metric {
+                ratio,
+                swing: Some(swing),
+                stands_out,
+            }) = m
+            else {
+                continue;
+            };
+            out.push(format!(
+                "  {name}: {:+.0}%, {} (±{:.0}%)",
+                (ratio - 1.0) * 100.0,
+                if *stands_out {
+                    "beyond a normal week"
+                } else {
+                    "within a normal week"
+                },
+                swing * 100.0
+            ));
+        }
+        if let Some(s) = &c.same_projects {
+            out.push(format!(
+                "  same {} project{} on both sides: {:+.0}% per commit ({} commits)",
+                s.projects,
+                if s.projects == 1 { "" } else { "s" },
+                (s.ratio - 1.0) * 100.0,
+                s.commits
+            ));
+        }
+        for (what, before, after) in [
+            ("the main model", &c.models_before, &c.models_after),
+            ("effort", &c.efforts_before, &c.efforts_after),
+        ] {
+            if before.is_empty() || after.is_empty() || moved(before, after) <= MIN_MOVED + 1e-9 {
+                continue;
+            }
+            out.push(format!(
+                "  {what} changed too: {} → {}, so this isn't the update alone",
+                mix(before),
+                mix(after)
+            ));
+        }
+        if !c.unpriced_models.is_empty() {
+            let names: Vec<&str> = c.unpriced_models.iter().map(String::as_str).collect();
+            out.push(format!(
+                "  no price for {}: {} turns and side queries counted as $0; update Girth",
+                names.join(", "),
+                c.after.unpriced + c.before.unpriced
+            ));
+        }
     }
     let swing = r.swing.as_ref().map(|s| {
         format!(
@@ -497,6 +769,9 @@ pub fn render(r: &Report) -> String {
         (Some(Verdict::NotEnoughWeeks), _) => out.push(format!(
             "fewer than {MIN_WEEKS} weeks with {WEEK_COMMITS}+ commits before it: not enough history to tell a change from a normal week"
         )),
+        (Some(Verdict::UnpricedModel), _) => {
+            out.push("too much of this ran on models without a known price: no verdict".to_string())
+        }
         (Some(Verdict::NotEnoughCommits), _) => {
             out.push(format!("each side needs {SIDE_COMMITS} commits to compare"))
         }
@@ -540,6 +815,7 @@ mod tests {
             agent_id: None,
             agent_type: None,
             harness_version: version.map(Into::into),
+            effort: None,
         }
     }
 
@@ -963,6 +1239,7 @@ mod tests {
                     requests: 40,
                     cache_write: 8_000,
                     turns: 2,
+                    ..Totals::default()
                 },
             }],
             comparison: None,
@@ -1026,5 +1303,296 @@ mod tests {
         ];
         let r = report(&records, &Changes::new(), None);
         assert!((r.rows[0].totals.cost - 1.5).abs() < 1e-9, "{:?}", r.rows);
+    }
+
+    fn with(mut r: Record, f: impl Fn(&mut Turn)) -> Record {
+        if let Event::Turn(t) = &mut r.event {
+            f(t);
+        }
+        r
+    }
+
+    #[test]
+    fn the_default_span_is_three_days_or_more_when_there_is_one() {
+        let mut records = weeks(8, |_| 3.0, "2.1.341");
+        let at = 8 * WEEK;
+        records.push(rec(at, turn("a", Some("2.1.346"), 90_000_000, 30)));
+        records.push(rec(at + DAY, turn("b", Some("2.1.350"), 90_000_000, 30)));
+        records.push(rec(
+            at + 4 * DAY,
+            turn("c", Some("2.1.352"), 90_000_000, 30),
+        ));
+        let since = |r: &[Record]| report(r, &Changes::new(), None).comparison.unwrap().since;
+        // 2.1.352 has the commits but a single day; 2.1.350 spans exactly three.
+        assert_eq!(since(&records), "2.1.350");
+        // A second short of three days is not three days.
+        records.pop();
+        records.push(rec(
+            at + 4 * DAY - 1,
+            turn("c", Some("2.1.352"), 90_000_000, 30),
+        ));
+        assert_eq!(since(&records), "2.1.346");
+        // None spans three days: the longest there is.
+        records.truncate(10);
+        assert_eq!(since(&records), "2.1.346");
+    }
+
+    #[test]
+    fn a_change_of_main_model_or_effort_is_named() {
+        let model = |r, m: &'static str, e: &'static str| {
+            with(r, move |t| {
+                t.model = m.into();
+                t.effort = Some(e.into());
+            })
+        };
+        let mut records: Vec<Record> = weeks(8, |_| 3.0, "2.1.352")
+            .into_iter()
+            .map(|r| model(r, "claude-opus-5-5[1m]", "high"))
+            .collect();
+        let new = |ts| rec(ts, turn("n", Some("2.1.354"), 75_000_000, 25));
+        records.push(model(new(8 * WEEK), "claude-opus-5-6", "medium"));
+        // Subagents have their own models; they don't make the main one.
+        for _ in 0..5 {
+            records.push(with(new(8 * WEEK + 1), |t| {
+                t.agent = true;
+                t.model = "claude-haiku-5-5".into();
+            }));
+        }
+        let r = report(&records, &Changes::new(), None);
+        let c = r.comparison.as_ref().unwrap();
+        assert_eq!(
+            c.models_before,
+            vec![Share {
+                name: "claude-opus-5-5".into(),
+                share: 1.0
+            }]
+        );
+        assert_eq!(
+            c.models_after,
+            vec![Share {
+                name: "claude-opus-5-6".into(),
+                share: 1.0
+            }]
+        );
+        let out = render(&r);
+        assert!(
+            out.contains(
+                "the main model changed too: claude-opus-5-5 (100%) → claude-opus-5-6 (100%)"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("effort changed too: high (100%) → medium (100%)"),
+            "{out}"
+        );
+        // The same model on both sides: nothing to say.
+        let same = weeks(8, |_| 3.0, "2.1.352")
+            .into_iter()
+            .chain([new(8 * WEEK)])
+            .collect::<Vec<_>>();
+        let out = render(&report(&same, &Changes::new(), None));
+        assert!(!out.contains("changed too"), "{out}");
+    }
+
+    #[test]
+    fn a_model_that_took_over_part_of_the_work_is_named_too() {
+        let mix = |new_requests| {
+            let mut records = weeks(8, |_| 3.0, "2.1.352");
+            for (m, n) in [("claude-opus-5-5", 100), ("claude-opus-5-6", new_requests)] {
+                records.push(with(
+                    rec(8 * WEEK, turn("n", Some("2.1.354"), 1, 20)),
+                    |t| {
+                        t.model = m.into();
+                        t.requests = Some(n);
+                    },
+                ));
+            }
+            render(&report(&records, &Changes::new(), None))
+        };
+        // 40% of the work moved, though 5.5 still leads.
+        let out = mix(67);
+        assert!(
+            out.contains("claude-opus-5-5 (100%) → claude-opus-5-5 (60%), claude-opus-5-6 (40%)"),
+            "{out}"
+        );
+        // A fifth of it or less is ordinary mixing: exactly 20%, then a little over.
+        assert!(!mix(25).contains("changed too"), "{}", mix(25));
+        assert!(mix(26).contains("changed too"), "{}", mix(26));
+    }
+
+    #[test]
+    fn effort_is_compared_only_when_most_requests_on_a_side_recorded_it() {
+        let effort = |known_requests| {
+            let part = |requests, effort: Option<&str>| {
+                with(rec(8 * WEEK, turn("n", Some("2.1.354"), 1, 20)), |t| {
+                    t.requests = Some(requests);
+                    t.effort = effort.map(Into::into);
+                })
+            };
+            let mut records = weeks(8, |_| 3.0, "2.1.352");
+            records.push(part(100 - known_requests, None));
+            records.push(part(known_requests, Some("medium")));
+            report(&records, &Changes::new(), None)
+                .comparison
+                .unwrap()
+                .efforts_after
+        };
+        assert!(effort(49).is_empty());
+        assert_eq!(
+            effort(50),
+            vec![Share {
+                name: "medium".into(),
+                share: 1.0
+            }]
+        );
+    }
+
+    #[test]
+    fn shares_are_of_main_loop_requests_largest_first() {
+        let mut records = weeks(8, |_| 3.0, "2.1.352");
+        for (m, n) in [("b", 10), ("a", 30)] {
+            records.push(with(
+                rec(8 * WEEK, turn("n", Some("2.1.354"), 1, 20)),
+                |t| {
+                    t.model = m.into();
+                    t.requests = Some(n);
+                },
+            ));
+        }
+        let c = report(&records, &Changes::new(), None).comparison.unwrap();
+        assert_eq!(
+            c.models_after,
+            vec![
+                Share {
+                    name: "a".into(),
+                    share: 0.75
+                },
+                Share {
+                    name: "b".into(),
+                    share: 0.25
+                }
+            ]
+        );
+        assert!(c.efforts_after.is_empty());
+    }
+
+    #[test]
+    fn a_side_with_unpriced_work_gets_no_verdict() {
+        let unpriced = |cache_read| {
+            with(
+                rec(8 * WEEK + 1, turn("n", Some("2.1.354"), 0, 0)),
+                move |t| {
+                    t.model = "claude-new".into();
+                    t.cost_micros = None;
+                    t.cache_read = cache_read;
+                },
+            )
+        };
+        let big = |cache_read| {
+            with(
+                rec(8 * WEEK, turn("n", Some("2.1.354"), 20_000_000, 25)),
+                move |t| {
+                    t.cache_read = cache_read;
+                },
+            )
+        };
+        let mut records = weeks(8, |_| 3.0, "2.1.352");
+        records.push(big(10_000_000));
+        records.push(unpriced(10_000_000));
+        let r = report(&records, &Changes::new(), None);
+        assert_eq!(r.verdict, Some(Verdict::UnpricedModel));
+        assert_eq!(r.comparison.as_ref().unwrap().after.unpriced, 1);
+        let out = render(&r);
+        assert!(out.contains("no price for claude-new"), "{out}");
+        assert!(!out.contains("costs less than"), "{out}");
+        // Under 5% of the tokens it doesn't decide the verdict, and is still named.
+        records.pop();
+        records.push(unpriced(100_000));
+        let r = report(&records, &Changes::new(), None);
+        assert_eq!(r.verdict, Some(Verdict::CostsLess));
+        assert!(
+            render(&r).contains("no price for claude-new"),
+            "{}",
+            render(&r)
+        );
+    }
+
+    #[test]
+    fn requests_and_writes_per_commit_have_their_own_swings() {
+        // Dollars and requests hold still; writes per commit grow tenfold.
+        let mut records: Vec<Record> = weeks(8, |w| 3.0 + (w % 2) as f64 * 0.1, "2.1.352")
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                with(r, move |t| {
+                    t.requests = Some(1_000 + 10 * (i as u64 % 2));
+                    t.cache_write = 1_000_000 + 50_000 * (i as u64 % 2);
+                })
+            })
+            .collect();
+        records.push(with(
+            rec(8 * WEEK, turn("n", Some("2.1.354"), 77_000_000, 25)),
+            |t| {
+                t.requests = Some(1_000);
+                t.cache_write = 10_000_000;
+            },
+        ));
+        let r = report(&records, &Changes::new(), None);
+        let c = r.comparison.as_ref().unwrap();
+        let w = c.writes.as_ref().unwrap();
+        assert!(
+            w.stands_out && w.ratio > 9.0 && w.swing.unwrap() < 0.2,
+            "{w:?}"
+        );
+        let q = c.requests.as_ref().unwrap();
+        assert!(!q.stands_out && (q.ratio - 1.0).abs() < 0.02, "{q:?}");
+        let out = render(&r);
+        let line = out
+            .lines()
+            .find(|l| l.contains("cache writes/commit"))
+            .unwrap();
+        assert!(line.contains("beyond a normal week"), "{line}");
+        let line = out.lines().find(|l| l.contains("requests/commit")).unwrap();
+        assert!(line.contains("within a normal week"), "{line}");
+    }
+
+    #[test]
+    fn the_same_projects_are_compared_with_their_own_before() {
+        let at = |ts, v: &'static str, p: &'static str, micros, commits| {
+            with(rec(ts, turn("s", Some(v), micros, commits)), move |t| {
+                t.project = p.into()
+            })
+        };
+        let now = 8 * WEEK;
+        let records = vec![
+            // Project a: $2 → $3 per commit. Project b: $10 → $15. All +50%.
+            at(now - 3 * DAY, "2.1.352", "/a", 40_000_000, 20),
+            at(now - 2 * DAY, "2.1.352", "/b", 50_000_000, 5),
+            at(now, "2.1.354", "/a", 15_000_000, 5),
+            at(now + 1, "2.1.354", "/b", 300_000_000, 20),
+            // Under 5 commits on a side: left out.
+            at(now - DAY, "2.1.352", "/c", 1_000_000, 4),
+            at(now + 2, "2.1.354", "/c", 90_000_000, 9),
+        ];
+        let r = report(&records, &Changes::new(), Some("2.1.354"));
+        let s = r
+            .comparison
+            .as_ref()
+            .unwrap()
+            .same_projects
+            .as_ref()
+            .unwrap();
+        assert_eq!((s.projects, s.commits), (2, 25));
+        assert!((s.ratio - 1.5).abs() < 1e-9, "{s:?}");
+        let out = render(&r);
+        assert!(
+            out.contains("same 2 projects on both sides: +50% per commit"),
+            "{out}"
+        );
+        // No project on both sides: nothing to say.
+        let r = report(&records[..3], &Changes::new(), Some("2.1.354"));
+        assert!(r.comparison.unwrap().same_projects.is_some());
+        let r = report(&records[1..3], &Changes::new(), Some("2.1.354"));
+        assert!(r.comparison.unwrap().same_projects.is_none());
     }
 }

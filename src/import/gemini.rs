@@ -158,6 +158,7 @@ fn turn(requests: &[&Value], project: &str, session: &Option<String>) -> Turn {
         agent_id: None,
         agent_type: None,
         harness_version: None,
+        effort: None,
         project: project.to_string(),
         session: session.clone(),
         model: requests

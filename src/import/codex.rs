@@ -141,6 +141,7 @@ fn new_turn(session: &Option<String>) -> Turn {
         agent_id: None,
         agent_type: None,
         harness_version: None,
+        effort: None,
         project: String::new(),
         session: session.clone(),
         model: String::new(),

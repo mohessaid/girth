@@ -295,6 +295,7 @@ mod tests {
             agent_id: None,
             agent_type: None,
             harness_version: None,
+            effort: None,
             harness: None,
             premium: None,
             cost_micros: None,
@@ -675,6 +676,7 @@ mod tests {
                 model: "claude-opus-5-5".into(),
                 before,
                 after,
+                session: None,
             })
         };
         let records = vec![
