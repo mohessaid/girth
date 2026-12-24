@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [0.34.1] - 2026-12-24
 
 ### Fixed
-- **`girth fetch` and `girth scan` no longer pass over what they can't read.** Past 20,000 files, 24 folder levels or a 4 MB script, the check stopped without a word, so a padded skill could have slipped through. It now reports the skill, and `girth fetch` refuses the repository.
+- **`girth fetch` and `girth scan` no longer pass over what they can't read.** Past 20,000 files, 24 folder levels or a 4 MB script, the check stopped without a word, so a padded or deeply nested skill could have slipped through. It now reports what it couldn't check, and `girth fetch` refuses the repository.
 
 ## [0.34.0] - 2026-12-24
 

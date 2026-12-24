@@ -1652,6 +1652,12 @@ mod tests {
         assert!(line.contains("beyond a normal week"), "{line}");
         let line = out.lines().find(|l| l.contains("requests/commit")).unwrap();
         assert!(line.contains("within a normal week"), "{line}");
+        // No writes at all means none were recorded, not a change to report.
+        let last = records.pop().unwrap();
+        records.push(with(last, |t| t.cache_write = 0));
+        let r = report(&records, &Changes::new(), None);
+        let c = r.comparison.as_ref().unwrap();
+        assert!(c.writes.is_none() && c.requests.is_some(), "{c:?}");
     }
 
     #[test]

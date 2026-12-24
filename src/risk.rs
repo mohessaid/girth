@@ -117,15 +117,18 @@ fn scan_up_to(skill: &Path, max_files: usize) -> Vec<Finding> {
     found
 }
 
-/// The folders under `root` (itself included) that hold a `SKILL.md`, outermost only.
+/// The folders under `root` (itself included) that hold a `SKILL.md`, outermost only. At
+/// `MAX_DEPTH` a folder that has folders of its own counts as a skill, so that `scan`
+/// looks at what is below it.
 pub fn skills_under(root: &Path) -> Vec<PathBuf> {
     let mut skills = Vec::new();
     let mut open = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = open.pop() {
-        if dir.join("SKILL.md").exists() {
+        let inside = folders(&dir);
+        if dir.join("SKILL.md").exists() || (depth == MAX_DEPTH && !inside.is_empty()) {
             skills.push(dir);
-        } else if depth < MAX_DEPTH {
-            open.extend(folders(&dir).into_iter().map(|d| (d, depth + 1)));
+        } else {
+            open.extend(inside.into_iter().map(|d| (d, depth + 1)));
         }
     }
     skills.sort();
@@ -521,5 +524,24 @@ mod tests {
         std::fs::write(tmp.path().join("SKILL.md"), PLAIN).unwrap();
         assert_eq!(skills_under(tmp.path()), [tmp.path()]);
         assert!(skills_under(&tmp.path().join("none")).is_empty());
+    }
+
+    #[test]
+    fn a_skill_nested_past_the_limit_is_still_checked() {
+        let nested = |levels: usize| {
+            let tmp = TempDir::new().unwrap();
+            let dir = tmp.path().join("d/".repeat(levels));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), PLAIN).unwrap();
+            std::fs::write(dir.join("tool"), b"MZ").unwrap();
+            let skills = skills_under(tmp.path());
+            assert_eq!(skills.len(), 1, "{levels}");
+            let depth = skills[0].strip_prefix(tmp.path()).unwrap().iter().count();
+            (depth, scan(&skills[0])[0].sign)
+        };
+        assert_eq!(nested(MAX_DEPTH), (MAX_DEPTH, Sign::Executable));
+        // Below the limit, the last folder reached stands in for whatever it holds.
+        assert_eq!(nested(MAX_DEPTH + 1), (MAX_DEPTH, Sign::Executable));
+        assert_eq!(nested(MAX_DEPTH * 2 + 1), (MAX_DEPTH, Sign::Unchecked));
     }
 }

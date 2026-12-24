@@ -111,3 +111,11 @@ The other two are equivalent:
 
 - **Equivalent:** `report`, `r > 1.0` → `r >= 1.0` in the verdict. A ratio of exactly 1 has `|ln r| = 0`, which the earlier `CantTell` arm always takes, so the `CostsMore` guard never sees 1.0.
 - The other two survivors were killed by tests added the same day: the 400-year-cycle day (2000-02-29) in `day`, and an old-version turn at the exact start of the after span.
+
+## Versions, prices and the skill check (0.33.0 to 0.34.1, 2026-12-24)
+
+`cargo mutants --in-diff` over `versions.rs`, `price.rs`, `meter.rs`, `risk.rs` and `fetch.rs`: 276 mutants, 262 caught, 11 unviable and 3 missed. All three were real gaps:
+- `skills_under` stopped at 24 folder levels without a word (two mutants), so a skill nested deeper was never checked. It now hands the last folder it reaches to `scan`.
+- `report` would have shown a cost metric of zero as a change.
+
+Tests now pin them.
