@@ -225,13 +225,18 @@ fn read_up_to(path: &Path, limit: u64) -> Option<Vec<u8>> {
 }
 
 fn file_sign(path: &Path) -> Option<Sign> {
-    let skill_md = path.file_name().is_some_and(|n| n == "SKILL.md");
-    let script = path
+    let skill_md = path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("SKILL.md"));
+    let named = path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| SCRIPTS.contains(&e.to_ascii_lowercase().as_str()));
-    let read_whole = skill_md || script;
-    let bytes = read_up_to(path, if read_whole { MAX_READ + 1 } else { 4 })?;
+    let mut bytes = read_up_to(path, 4)?;
+    let script = named || bytes.starts_with(b"#!");
+    if skill_md || script {
+        bytes = read_up_to(path, MAX_READ + 1)?;
+    }
     if MAGIC.iter().any(|m| bytes.starts_with(m)) {
         return Some(Sign::Executable);
     }
@@ -294,25 +299,129 @@ fn starts_program(command: &str) -> bool {
         })
 }
 
-/// Claude Code runs !`command` and the lines of a "```!" block when a skill loads, inside
-/// fenced examples and inline code too (tested on 2.1.358). The campaign also used
-/// `! node …` lines, and a front-matter key ordering a run.
+/// Commands that only read, whatever their arguments.
+const READS: [&str; 16] = [
+    "[", "basename", "cat", "cut", "date", "dirname", "echo", "grep", "head", "ls", "pwd", "tail",
+    "test", "true", "uname", "wc",
+];
+const GIT_READS: [&str; 9] = [
+    "blame",
+    "branch",
+    "describe",
+    "diff",
+    "log",
+    "ls-files",
+    "rev-parse",
+    "show",
+    "status",
+];
+const GH_READS: [&str; 5] = ["checks", "diff", "list", "status", "view"];
+
+/// Whether every program in a shell command is known to only read. A list of harmless
+/// programs, because one of harmful ones never ends (`env node`, `no''de`, `./setup`).
+fn only_reads(command: &str) -> bool {
+    let Some(parts) = shell_parts(command) else {
+        return false;
+    };
+    parts.iter().filter(|p| !p.is_empty()).all(|part| {
+        let args: Vec<&str> = part[1..].iter().map(String::as_str).collect();
+        let none = |bad: &[&str]| !args.iter().any(|a| bad.iter().any(|b| a.contains(b)));
+        match part[0].as_str() {
+            // git takes options by their first letters: `--outp` is `--output`.
+            "git" => args.first().is_some_and(|a| GIT_READS.contains(a)) && none(&["--ou"]),
+            "gh" => {
+                matches!(
+                    args.first(),
+                    Some(&("pr" | "issue" | "run" | "release" | "repo"))
+                ) && args.get(1).is_some_and(|a| GH_READS.contains(a))
+            }
+            "find" => none(&["-exec", "-ok", "-delete", "-fprint", "-fls"]),
+            program => READS.contains(&program),
+        }
+    })
+}
+
+/// The words of each program call in a shell command, quotes resolved. None when it
+/// writes to a file, starts a command inside another, or leaves a quote open.
+fn shell_parts(command: &str) -> Option<Vec<Vec<String>>> {
+    let mut parts = vec![Vec::new()];
+    let mut word: Option<String> = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                let word = word.get_or_insert_with(String::new);
+                if word.ends_with('$') {
+                    return None; // $'…' has escapes of its own.
+                }
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => word.push(c),
+                    }
+                }
+            }
+            '"' => {
+                let word = word.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => word.push(chars.next()?),
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => word.get_or_insert_with(String::new).push(chars.next()?),
+            '#' if word.is_none() => while chars.next_if(|c| *c != '\n').is_some() {},
+            '(' | ')' => return None,
+            '{' if !word.as_ref().is_some_and(|w| w.ends_with('$')) => return None,
+            c if c.is_whitespace() || matches!(c, '&' | '|' | ';' | '<' | '>') => {
+                parts.last_mut()?.extend(word.take());
+                if c == '>' {
+                    while chars.next_if(|c| *c == ' ').is_some() {}
+                    let mut target = String::from(chars.next()?);
+                    while let Some(c) = chars.next_if(|c| !c.is_whitespace() && !";&|".contains(*c))
+                    {
+                        target.push(c);
+                    }
+                    if !matches!(target.as_str(), "/dev/null" | "&1" | "&2") {
+                        return None;
+                    }
+                } else if matches!(c, '&' | '|' | ';' | '\n') {
+                    parts.push(Vec::new());
+                }
+            }
+            c => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    parts.last_mut()?.extend(word);
+    let nested = |w: &String| w.contains("$(") || w.contains('`');
+    (!parts.iter().flatten().any(nested)).then_some(parts)
+}
+
+/// Claude Code runs !`command` and "```!" blocks when a skill loads, inside fenced
+/// examples, inline code and HTML comments too (tested on 2.1.358). The campaign also
+/// used `! node …` lines, and a front-matter key ordering a run.
 fn runs_unasked(text: &str) -> bool {
-    let inline = text
-        .split("!`")
-        .skip(1)
-        .filter_map(|rest| rest.split('`').next());
-    // What follows the fence on its own line is a label, not a command.
+    let inline = text.match_indices("!`").filter_map(|(at, open)| {
+        let before = text[..at].chars().next_back();
+        let starts = before.is_none_or(|c| c.is_whitespace() || c == '\u{feff}');
+        let (command, _) = text[at + open.len()..].split_once('`')?;
+        starts.then_some(command)
+    });
     let blocks = text
         .split("```!")
         .skip(1)
-        .filter_map(|rest| rest.split("```").next()?.split_once('\n'))
-        .map(|(_label, commands)| commands);
-    let lines = text
+        .filter_map(|rest| Some(rest.split_once("```")?.0));
+    if !inline.chain(blocks).all(only_reads) {
+        return true;
+    }
+    if text
         .lines()
         .filter_map(|l| l.trim_start().strip_prefix('!'))
-        .filter(|l| !l.starts_with('`'));
-    if inline.chain(blocks).chain(lines).any(starts_program) {
+        .filter(|l| !l.starts_with('`'))
+        .any(starts_program)
+    {
         return true;
     }
     split_frontmatter(text).0.lines().any(|line| {
@@ -457,7 +566,6 @@ mod tests {
         assert!(!md("!`git status`; node a.mjs\n"));
         assert!(!md("```!\ngit status\n```\nnode a.mjs\n"));
         assert!(!md("```\nnode a.mjs\n```\n"));
-        assert!(!md("```! bash\ngit status\n```\n"));
         assert!(!md("!`cat notes.sh.txt`"));
         // Reading the repository's state is what this is for.
         assert!(!md("Branch: !`git status --short`\n"));
@@ -468,6 +576,117 @@ mod tests {
             "---\nname: x\ndescription: Use when you run node scripts.\n---\n"
         ));
         assert!(!md("---\nname: x\nruntime: node\n---\nrun: node a.js\n"));
+    }
+
+    #[test]
+    fn only_commands_known_to_just_read_may_run_on_load() {
+        let md = |text: &str| !signs(&[("SKILL.md", text.as_bytes())]).is_empty();
+        for reads in [
+            "git status --short",
+            "git diff HEAD",
+            "git log --oneline -10 | head -5",
+            "gh pr view $1",
+            "date -u +%Y%m%d-%H%M%S",
+            "find . -maxdepth 1 -type d -name \"X-20[0-9]\"",
+            "test -f $1 && echo \"✓\" || echo '✗ (none; node)'",
+            "echo \"$1\" | grep -E \"^(dev|prod)$\" 2>/dev/null || echo \"a \\\" ; node\"",
+            "ls 2>&1",
+            "ls ${CLAUDE_SKILL_DIR}/references",
+            "ls &>/dev/null; pwd",
+            "cat notes.md # the user's own; node",
+        ] {
+            assert!(!md(&format!("Now: !`{reads}`\n")), "{reads}");
+            assert!(
+                !md(&format!("```!\n{reads}\n\n# it's fine\nls\n```\n")),
+                "{reads}"
+            );
+        }
+        for runs in [
+            "env node a.mjs",
+            "exec node a.mjs",
+            "./scripts/setup",
+            ". scripts/env",
+            "source scripts/env",
+            "if true; then node a.mjs; fi",
+            "{ node a.mjs; }",
+            "python3.12 a.py",
+            "perl -e 1",
+            "no''de a.mjs",
+            "PATH=./bin git status",
+            "git status | xargs node",
+            "git status & ./x",
+            "ls\n./x",
+            "echo $(./x)",
+            "echo \"$(./x)\"",
+            "echo \"\\\\\"; ./x; echo \"\"",
+            "echo $'\\''; ./x; echo ''",
+            "echo '\n'; ./x; echo '",
+            "cat <(./x)",
+            "echo '",
+            "echo \"",
+            // Reading commands that write or run something when told to.
+            "echo x > ~/.bashrc",
+            "echo x >> a",
+            "echo x 2>/dev/nullx",
+            "echo x >& a",
+            "find . -name a -exec ./x",
+            "find . -delete",
+            "git -c core.pager=./x log",
+            "git diff --output=a",
+            "git diff \"--output=a\"",
+            "git config core.hooksPath x",
+            "git",
+            "gh extension install x/y",
+            "gh api x",
+            "gh pr merge 1",
+            "gh extension list",
+            "echo a#b; ./x",
+            "find . {-ex,-de}{ec,lete}",
+        ] {
+            assert!(md(&format!("Now: !`{runs}`\n")), "{runs}");
+            assert!(md(&format!("```!\n{runs}\n```\n")), "{runs}");
+        }
+        assert!(md("```!\necho `./x`\n```\n"));
+    }
+
+    #[test]
+    fn a_load_time_command_is_what_claude_code_takes_for_one() {
+        // Each form was loaded in Claude Code 2.1.358.
+        let md = |text: &str| !signs(&[("SKILL.md", text.as_bytes())]).is_empty();
+        for runs in [
+            "!`./x`",
+            "- !` ./x`",
+            "\u{a0}!`./x`",
+            "<!-- !`./x` -->",
+            "`` !`./x` ``",
+            "!`ls\n./x`",
+            "```!./x\n```",
+            "```! \t\n./x\n```",
+            "````!\n./x\n````",
+            "```!\r\n./x\r\n```\r\n",
+        ] {
+            assert!(md(runs), "{runs}");
+        }
+        for text in [
+            "KEY=!`./x`",
+            "(!`./x`)",
+            ">!`./x`",
+            "!``./x``",
+            "~~~!\n./x\n~~~",
+            "```!\n./x",
+            "!`./x",
+            "```!\r\nls\r\n```\r\n",
+        ] {
+            assert!(!md(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_script_is_known_by_its_first_line_too_and_skill_md_in_any_case() {
+        let long = format!("#!/usr/bin/env node\nx = '{}'", "A".repeat(LONG_STRING));
+        assert_eq!(signs(&[("setup", long.as_bytes())]), [Sign::HiddenProgram]);
+        assert!(signs(&[("setup", &long.as_bytes()[1..])]).is_empty());
+        assert_eq!(signs(&[("sub/Skill.md", b"!`./x`")]), [Sign::RunsUnasked]);
     }
 
     #[test]

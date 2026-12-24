@@ -33,7 +33,13 @@
 
 A probe skill with one `touch` per form, loaded with `claude -p "/probe"`:
 
-- **Runs:** an inline command (`!` then backticks) at the start of a line or after a space, also inside a plain fenced block and inside inline code; the lines of a "```!" block, also indented or opened mid-line.
-- **Doesn't run:** `KEY=!`…, `(!`…, `~~~!`, a "```!" fence with a language label, `! command` without backticks.
+- **Runs:** an inline command (`!` then backticks) at the start of a line or after any whitespace, a non-breaking space included. It may span lines, and may sit inside a plain fenced block, inline code or an HTML comment. So does all of a "```!" block, also indented, opened mid-line, with four backticks, with CRLF line ends, or with a command on the opening line.
+- **Doesn't run:** `KEY=!`…, `(!`…, `>!`…, `|!`…, two backticks, `~~~!`, a block with no closing fence, "```! bash", `! command` without backticks, and anything in the front matter.
 
-The [docs](https://code.claude.com/docs/en/skills) give the start-of-line rule and the block, and say nothing about fenced examples. So the check doesn't skip fenced examples: that would be a way around it. Anthropic's own `plugin-dev/command-development` is flagged for this reason, and `girth fetch` refuses its repository. `disableSkillShellExecution` turns the feature off.
+The [docs](https://code.claude.com/docs/en/skills) give the start-of-line rule and the block, and say nothing about fenced examples or comments. So the check skips neither: that would be a way around it. Anthropic's own `plugin-dev/command-development` is flagged for this reason, and `girth fetch` refuses its repository. `disableSkillShellExecution` turns the feature off.
+
+## Harmless commands, not harmful ones (0.34.2)
+
+0.34.1 looked for known interpreters by name. That list never ends: `env node`, `./setup`, `python3.12`, `no''de`. Over 3,236 distinct skill and command files there were 25 load-time commands, and the harmless ones used seven programs (`git`, `gh`, `date`, `find`, `echo`, `grep`, `test`). So the check now reads the command as a shell would and flags every program outside a short read-only list, and anything it can't follow.
+
+It still can't see a program that a harmless command starts through the user's own configuration (git's pager, for one), a script the agent is asked to run in plain words, or a payload downloaded later.

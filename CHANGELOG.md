@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.34.2] - 2026-12-24
+
+### Fixed
+- **The skill check now flags any command a `SKILL.md` runs on load unless it is known to only read.** 0.34.1 looked for known interpreters, which `env node a.mjs`, `./setup` or `no''de a.mjs` got past. The harmless list holds commands such as `git status`, `gh pr view`, `ls` and `date`; writing to a file, a nested command or `find -exec` is flagged too.
+- It takes for a command what Claude Code does (each form tested on 2.1.358), including one hidden in an HTML comment or after a non-breaking space.
+- A script with no extension is checked when it starts with `#!`, and `SKILL.md` is recognised in any letter case.
+
 ## [0.34.1] - 2026-12-24
 
 ### Fixed

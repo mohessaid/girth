@@ -22,7 +22,7 @@ What to expect:
 ## Scope and security model
 
 - The `girth` binary **reads** skill files. It never executes them.
-- `girth fetch` refuses and deletes a repository when any skill in it shows signs of a hidden program: packed data in a script, an executable, a bundled `node_modules`, or a `SKILL.md` that starts a program unasked. `girth scan` runs the same check on installed skills. Finding nothing doesn't prove a skill safe.
+- `girth fetch` refuses and deletes a repository when any skill in it shows signs of a hidden program: packed data in a script, an executable, a bundled `node_modules`, or a `SKILL.md` that, on load, runs anything not known to only read. `girth scan` runs the same check on installed skills. Finding nothing doesn't prove a skill safe.
 - The skill launcher downloads release binaries over HTTPS from this repository's GitHub Releases. It **refuses to run a binary whose SHA-256 doesn't match the release's `SHA256SUMS`**.
 - Release binaries are signed with Sigstore (keyless, `*.sigstore.json` bundles) and carry GitHub build-provenance attestations. To verify one: `gh attestation verify girth-<target> --repo mohessaid/girth`.
 - Crafted skills are distilled from third-party skill content. Treat that content as untrusted input, and report any way it can cause code execution or escape the project's skill directory.

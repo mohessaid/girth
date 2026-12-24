@@ -121,3 +121,7 @@ The other two are equivalent:
 Tests now pin them.
 
 The later change to `starts_program` and `runs_unasked`: 7 mutants, all caught.
+
+## Harmless load-time commands (0.34.2, 2026-12-24)
+
+`cargo mutants --in-diff` on `risk.rs`, `--lib risk::`: 42 mutants, 36 caught, 1 unviable and 5 missed, all missing tests (`gh` with one half of a known pair, `#` inside a word, braces). Tests now pin them.
