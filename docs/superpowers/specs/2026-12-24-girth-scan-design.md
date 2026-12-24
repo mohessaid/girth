@@ -28,3 +28,12 @@
 **Cost of refusing.** Of the 19 repositories the author had fetched with Girth, one would now be refused: `fayazk/ai-ustadh`, for a `node_modules` folder in one of its 11 skills. `girth scan` also flags Girth's own old `skills/girth/bin/girth` in a skill updated in place from 0.31 or earlier; that folder can be deleted.
 
 **Limits.** Known tricks only. A packed string in a file that isn't a script, loaded without one of the known unpacking calls, passes, and so do scripts in languages the check doesn't read. A payload split into short strings, downloaded later, or placed outside a skill's folder passes, and a repository can turn bad after the check. Nothing here calls a skill safe. The signs were tested on an inert copy of the described layout, not on the malware.
+
+## What Claude Code runs when a skill loads (tested 2026-12-24, 2.1.358)
+
+A probe skill with one `touch` per form, loaded with `claude -p "/probe"`:
+
+- **Runs:** an inline command (`!` then backticks) at the start of a line or after a space, also inside a plain fenced block and inside inline code; the lines of a "```!" block, also indented or opened mid-line.
+- **Doesn't run:** `KEY=!`…, `(!`…, `~~~!`, a "```!" fence with a language label, `! command` without backticks.
+
+The [docs](https://code.claude.com/docs/en/skills) give the start-of-line rule and the block, and say nothing about fenced examples. So the check doesn't skip fenced examples: that would be a way around it. Anthropic's own `plugin-dev/command-development` is flagged for this reason, and `girth fetch` refuses its repository. `disableSkillShellExecution` turns the feature off.

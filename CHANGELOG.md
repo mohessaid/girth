@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 - **`girth fetch` and `girth scan` no longer pass over what they can't read.** Past 20,000 files, 24 folder levels or a 4 MB script, the check stopped without a word, so a padded or deeply nested skill could have slipped through. It now reports what it couldn't check, and `girth fetch` refuses the repository.
+- **The check finds more ways a `SKILL.md` can start a program when it loads:** a "```!" block, a program later in a chained command (`cd x && node y`), and a script file started directly. A command inside a fenced example still counts: Claude Code 2.1.358 runs it, so a skill that only means to show one runs it as well.
 
 ## [0.34.0] - 2026-12-24
 

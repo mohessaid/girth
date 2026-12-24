@@ -119,3 +119,5 @@ The other two are equivalent:
 - `report` would have shown a cost metric of zero as a change.
 
 Tests now pin them.
+
+The later change to `starts_program` and `runs_unasked`: 7 mutants, all caught.

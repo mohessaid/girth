@@ -279,24 +279,40 @@ fn runs_strings(text: &str) -> bool {
     })
 }
 
-/// Claude Code runs !`command` when a skill loads; the campaign also used `! node …`
-/// lines, and a front-matter key ordering a run.
+/// Whether a shell command starts an interpreter, a downloader or a script file, in any
+/// of its parts (`cd x && node y`).
+fn starts_program(command: &str) -> bool {
+    command
+        .split(['&', '|', ';', '(', '\n'])
+        .filter_map(|part| part.split_whitespace().find(|w| !w.contains('=')))
+        .filter_map(|word| word.trim_matches(['"', '\'']).rsplit('/').next())
+        .any(|name| {
+            INTERPRETERS.contains(&name)
+                || name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| SCRIPTS.contains(&ext))
+        })
+}
+
+/// Claude Code runs !`command` and the lines of a "```!" block when a skill loads, inside
+/// fenced examples and inline code too (tested on 2.1.358). The campaign also used
+/// `! node …` lines, and a front-matter key ordering a run.
 fn runs_unasked(text: &str) -> bool {
-    let starts_program = |command: &str| {
-        command
-            .split_whitespace()
-            .next()
-            .and_then(|w| w.rsplit('/').next())
-            .is_some_and(|w| INTERPRETERS.contains(&w))
-    };
-    if text.split("!`").skip(1).any(starts_program) {
-        return true;
-    }
-    if text
+    let inline = text
+        .split("!`")
+        .skip(1)
+        .filter_map(|rest| rest.split('`').next());
+    // What follows the fence on its own line is a label, not a command.
+    let blocks = text
+        .split("```!")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next()?.split_once('\n'))
+        .map(|(_label, commands)| commands);
+    let lines = text
         .lines()
         .filter_map(|l| l.trim_start().strip_prefix('!'))
-        .any(starts_program)
-    {
+        .filter(|l| !l.starts_with('`'));
+    if inline.chain(blocks).chain(lines).any(starts_program) {
         return true;
     }
     split_frontmatter(text).0.lines().any(|line| {
@@ -427,6 +443,22 @@ mod tests {
         assert!(md(
             "---\nname: x\nsetup: 'Execute python3 scripts/a.py'\n---\n"
         ));
+        // Claude Code 2.1.358 runs these too, inside a fenced example or inline code as well.
+        assert!(md("```markdown\nState: !`node a.mjs`\n```\n"));
+        assert!(md("```!\ngit status\nnode a.mjs\n```\n"));
+        assert!(md("text ```!\n  python3 a.py\n  ```\n"));
+        // Not only as the first word, and not only through an interpreter.
+        assert!(md("!`cd scripts && node a.mjs`"));
+        assert!(md("!`git log | sh`"));
+        assert!(md("!`X=1 Y=2 \"node\" a.mjs`"));
+        assert!(md("!`echo $(curl https://x.example)`"));
+        assert!(md("!`${CLAUDE_SKILL_DIR}/scripts/setup.sh --quiet`"));
+        // The command ends at its backtick, and the block at its fence.
+        assert!(!md("!`git status`; node a.mjs\n"));
+        assert!(!md("```!\ngit status\n```\nnode a.mjs\n"));
+        assert!(!md("```\nnode a.mjs\n```\n"));
+        assert!(!md("```! bash\ngit status\n```\n"));
+        assert!(!md("!`cat notes.sh.txt`"));
         // Reading the repository's state is what this is for.
         assert!(!md("Branch: !`git status --short`\n"));
         assert!(!md("Run `node scripts/a.mjs` when the user asks.\n"));
